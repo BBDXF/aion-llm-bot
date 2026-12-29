@@ -111,7 +111,7 @@ docker compose -f docker/docker-compose.yml up -d
 | `go` | `setup-go` 用 `gateway/go.mod`，`go vet ./...`、`go test ./...` |
 | `image` | 下载 `aion-dist`，校验 `dist/<s>/{start.sh,libs,config/network/database.properties}`、`data/static_data`、`data/geo`、三份 `sql/*.sql`；buildx 构建 `linux/amd64`，推 `ghcr.io/bbdxf/aion-llm-bot:edge` 和 `:<sha>`，`cache-from/to type=gha`，build-arg `AION_DIST=dist` |
 
-最近一次成功运行证据（2026-12-29，commit `68e2a39`）：
+最近一次成功运行证据（2026-12-29，run `52433187251`，代码 commit `68e2a39`；其后仅文档提交）：
 
 - Java：`Tests run: 774, Failures: 0, Errors: 0, Skipped: 0`，其中 `BotEventBridgeTest` 4/4；`package` `BUILD SUCCESS`。
 - Go：`go vet` / `go test ./...` 全绿（含新增 `aionevents`、`botctl`、`agent` 的 Aion 单测）。
