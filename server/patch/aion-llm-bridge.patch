@@ -107,7 +107,7 @@ index d212238..0dd0bfc 100644
  		BotRecruiter.start();
  		// Last, and it used to be first. The director reviews what each region holds against what it should hold, and both of the steps above change
 diff --git a/game-server/src/com/aionemu/gameserver/playerbot/social/BotChat.java b/game-server/src/com/aionemu/gameserver/playerbot/social/BotChat.java
-index fe7482b..c4baf48 100644
+index fe7482b..69bc787 100644
 --- a/game-server/src/com/aionemu/gameserver/playerbot/social/BotChat.java
 +++ b/game-server/src/com/aionemu/gameserver/playerbot/social/BotChat.java
 @@ -15,6 +15,7 @@ import org.slf4j.Logger;
@@ -173,19 +173,22 @@ index fe7482b..c4baf48 100644
  			say(keeper, Channel.TRADE, line);
  			log.info("Bot {} says in trade: {}", keeper.getName(), line);
  		}
-@@ -399,6 +430,11 @@ public final class BotChat {
+@@ -399,8 +430,12 @@ public final class BotChat {
  		spokeAt.put(bot.getObjectId(), now);
  		ThreadPoolManager.getInstance().schedule(() -> {
  			if (bot.isSpawned() && !bot.isDead()) {
+-				say(bot, Channel.REGION, line);
+-				log.info("Bot {} says in region: {}", bot.getName(), line);
 +				BotEventBridge.Answer answer = BotEventBridge.answerFor(bot, "reaction");
-+				if (answer != null)
-+					line = answer.text();
-+				else
++				String said = answer != null ? answer.text() : line;
++				if (answer == null)
 +					BotEventBridge.ask(bot, "reaction", line);
- 				say(bot, Channel.REGION, line);
- 				log.info("Bot {} says in region: {}", bot.getName(), line);
++				say(bot, Channel.REGION, said);
++				log.info("Bot {} says in region: {}", bot.getName(), said);
  			}
-@@ -408,7 +444,7 @@ public final class BotChat {
+ 		}, ThreadLocalRandom.current().nextInt(REACTION_SHORTEST, REACTION_LONGEST + 1) * 1000L);
+ 	}
+@@ -408,7 +443,7 @@ public final class BotChat {
  	/** Says the line in Region and keeps the speaker quiet for a while. */
  	private static boolean speak(Player bot, String line, long now) {
  		spokeAt.put(bot.getObjectId(), now);
@@ -194,7 +197,7 @@ index fe7482b..c4baf48 100644
  		log.info("Bot {} says in region: {}", bot.getName(), line);
  		return true;
  	}
-@@ -531,6 +567,32 @@ public final class BotChat {
+@@ -531,6 +566,32 @@ public final class BotChat {
  		return worldId + "/" + race;
  	}
  
