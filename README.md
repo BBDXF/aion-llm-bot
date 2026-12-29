@@ -2,7 +2,7 @@
 
 对标仓库：[BBDXF/wow-llm-ac-bot](https://github.com/BBDXF/wow-llm-ac-bot)（AzerothCore + mod-playerbots + Go LLM 网关 + MCP + LLM Agent）。
 
-本仓库只做调查、对比与设计，不含业务代码，也不修改任何游戏服务端。
+本仓库含调查/设计文档，以及"最小改动复用"实现：`server/`（对上游服务端的补丁）、`gateway/`（Go 网关）、`docker/`（单容器镜像）、`.github/`（CI）。上游服务端仓库本身不被 fork 或改写，CI 检出后 `git apply` 补丁。
 
 ## 一句话结论
 
@@ -22,8 +22,25 @@ Aion 4.8 的 PlayerBot 生态已经**成熟到可以复刻 Wow 效果**：存在
 | [docs/aion-ecosystem.md](docs/aion-ecosystem.md) | Aion PlayerBot 三条分支 + 非 bot 基座的横向调查，含证据路径与可信度 |
 | [docs/gap-analysis.md](docs/gap-analysis.md) | 现状 vs 需求差距矩阵（5 个 WoW 前提逐项）+ 基座选型建议 |
 | [docs/llm-integration-design.md](docs/llm-integration-design.md) | 可行改进方案：事件面 / 控制面 / LLM 对话 / MCP / 分阶段计划 |
+| [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md) | 已落地实现：Java 补丁 / 网关 Aion 接入 / 容器 / CI、验证证据与已知限制 |
 | [wow/wow-llm-ac-bot-thinking.md](wow/wow-llm-ac-bot-thinking.md) | WoW 项目原始目标原文（`thinking.md`） |
 | [wow/wow-llm-ac-bot-research-summary.md](wow/wow-llm-ac-bot-research-summary.md) | WoW 方案完整设计（阶段 0–5、MCP、桥接模块） |
+
+## 快速开始（实现）
+
+镜像由 CI 构建并推送到 `ghcr.io/bbdxf/aion-llm-bot:edge`（上游 `FayneDre/aion-server-playerbots@main` + `server/patch/aion-llm-bridge.patch` + `gateway/`）。
+
+```bash
+export AION_LLM_API_KEY=sk-...
+export AION_LLM_WEBUI_PASSWORD=change-me
+export REALM_ADDRESS=192.168.1.10       # Aion 客户端要连的宿主机 IP
+docker compose -f docker/docker-compose.yml up -d
+```
+
+- 容器：MySQL 8 + 一个 `aion` 容器，内含 chat(10241) → login(2106) → LLM 网关(:8790，仪表盘 8789) → game(7777)；bot 网页 7790。
+- 游戏服打开 `gameserver.playerbot.llm.enable`，事件 POST 到 `http://gateway:8790/aion/events`；网关不可用时 bot 退回词库原句。
+- 常用开关：`AION_LLM_MODEL`、`AION_LLM_BASE_URL`、`AION_LLM_REQUIRE_CJK=false`（允许英文玩家发言）、`AION_LLM_ALLOW_BEHAVIOR=true`（允许模型改 `roam`/`stay`，写 `bot-commands.txt`）、`AION_PLAYERBOT_POPULATE`。
+- 细节、配置键、被裁剪的 WoW 专属能力见 [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md)。
 
 ## 证据口径
 
