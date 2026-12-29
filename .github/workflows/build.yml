@@ -58,6 +58,11 @@ jobs:
           for s in game-server login-server chat-server; do
             rm -rf "dist/$s" && mkdir -p "dist/$s"
             unzip -q "aion-server/$s/target/$s.zip" -d "dist/$s"
+            # the assembly zip wraps everything in a $s/ folder; flatten it
+            # so dist/$s/{start.sh,libs,config,data} is the run directory
+            if [ -d "dist/$s/$s" ]; then
+              mv "dist/$s/$s" "dist/$s.tmp" && rm -rf "dist/$s" && mv "dist/$s.tmp" "dist/$s"
+            fi
             # the schema files live in the checkout, not in the assembly zip
             cp -r "aion-server/$s/sql" "dist/$s/sql"
           done
