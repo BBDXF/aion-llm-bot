@@ -1,0 +1,140 @@
+# Example gateway configuration. Copy to config.yaml and adjust.
+#
+# Secrets (LLM API key, database password) should NOT be written into this
+# file -- use the environment variables noted below instead, so the config
+# file itself stays safe to commit/share.
+
+bridge:
+  # mod-llm-bridge connects here: LlmBridge.GatewayHost/GatewayPort/GatewayPath
+  # (module defaults 127.0.0.1 / 8787 / "/ale-bridge" match this section).
+  listen: ":8787"
+  path: "/ale-bridge"
+
+mcp:
+  # Any MCP client (including external multi-agent setups planned for
+  # stage 5) talks to http://<this host>:<listen>/mcp
+  # Local only by default: the MCP endpoint has NO authentication. Use ":8788"
+  # (or env WOW_LLM_MCP_LISTEN=:8788) only on a trusted network.
+  listen: "127.0.0.1:8788"
+  path: "/mcp"
+  # Also register bot_exec_command / bot_inspect (raw playerbots commands via
+  # SOAP; needs soap.enabled below). Off by default -- they let any MCP client
+  # drive the bots.
+  allow_soap: false
+
+llm:
+  base_url: "https://api.openai.com/v1"
+  model: "gpt-4o-mini"
+  # Name of the environment variable holding the API key (never put the
+  # key itself here). Export it before starting the gateway, e.g.:
+  #   export WOW_LLM_API_KEY=sk-...
+  api_key_env: "WOW_LLM_API_KEY"
+  # Thinking/reasoning mode of the model. Default off (faster/cheaper; fine
+  # for short in-game chat). Sent as chat_template_kwargs.enable_thinking
+  # (vLLM / SGLang / Qwen convention); NOT sent to api.openai.com, which has
+  # no such switch.
+  enable_thinking: false
+  # API concurrency: at most this many requests in flight; extra ones wait in
+  # a bounded priority queue (whisper > named party line > other party line >
+  # ambient; when full the lowest-priority oldest is dropped, and requests
+  # that wait too long expire). 429/5xx are retried with backoff.
+  max_concurrency: 4
+  queue_size: 32
+  max_retries: 2
+  # Model context window in tokens. 0 = auto-detect from GET {base_url}/models
+  # (vLLM, llama.cpp/llama-swap report it); if undetectable the context guard
+  # stays off until you set a number here.
+  context_tokens: 0
+  # Self-signed certificate on a self-hosted endpoint? Set true to skip TLS
+  # verification (default false).
+  insecure_skip_verify: false
+  # Optional provider-specific fields merged into every request body, e.g.
+  # for DeepSeek: extra_body: {thinking: {type: disabled}}
+  # extra_body: {}
+
+database:
+  # Read-only acore_world DSN, go-sql-driver/mysql format. Leave empty (and
+  # omit this file's dsn) to disable lookup_quest/lookup_item and instead
+  # set WOW_LLM_DB_DSN in the environment:
+  #   export WOW_LLM_DB_DSN="readonly:pass@tcp(127.0.0.1:3306)/acore_world"
+  dsn: ""
+
+prompt:
+  # Extra instructions appended to EVERY bot's system prompt (they refine
+  # style/behavior but cannot override the bot_say/no_action output contract).
+  # Also editable from the web dashboard.
+  extra: ""
+  # Or keep a long prompt in a file (read once at startup, after `extra`):
+  # extra_file: "prompt-extra.txt"
+  # Per-character additions, matched by the bot's character name:
+  # bots:
+  #   Thrall: "You are a veteran of the Horde, speak like an old warchief."
+
+bot:
+  # Seconds a bot's self/party review (gear, bags, condition, teammates) is
+  # reused before re-fetching. The first decision of a session always fetches.
+  state_refresh_seconds: 300
+  # Restart a bot's session (drop party history + state, keep going with only
+  # the latest line) when a prompt would exceed this fraction of the context.
+  context_reset_ratio: 0.8
+  # How many recent party-chat lines (since the bot joined its group) the
+  # model sees with each new party line. History is cleared on join/leave.
+  party_history_lines: 20
+  # Only player lines (whispers AND party chat) whose first character (after removing item links) is
+  # Chinese reach the model. playerbot commands ("stats", "c", "cast 123"),
+  # bare item links and English chatter are skipped here -- the game still
+  # handles them natively. Set false if players chat in English.
+  require_cjk: true
+  # Lines playerbots would run as commands (follow, stay, co +tank, stats, ...)
+  # are never sent to the model, in whispers AND party chat (the game still
+  # executes them; recorded as "filtered"). extra_commands adds more names.
+  block_commands: true
+  extra_commands: []
+  # Let the model switch a bot between follow / stay / roam (tool bot_act) when
+  # a player asks ("去练级吧", "跟着我"). Runs the fixed playerbots commands
+  # through worldserver's console (one-click image) or SOAP (soap.enabled).
+  allow_behavior: true
+  # MCP tools the bot's own model may call when answering whispers / party
+  # questions (never ambient remarks). Tools are defined once, in the MCP
+  # server. Empty list = no research. Names that are not registered (lookup_*
+  # need database.dsn) are skipped. bot_say is not offered: the agent has its own.
+  agent_tools: [web_search, http_get, lookup_quest, lookup_item, bot_query_profile, list_active_bots]
+  # Max web_search/http_get calls per reply (sequential, default 3, max 10).
+  research_max_calls: 3
+  # Free search engines for web_search. 360/Bing-CN work from mainland
+  # China. Add "bing" or "duckduckgo" only if your network can reach them.
+  search_engines: [so360, bing-cn]
+  # Minimum seconds between a bot's SELF-INITIATED remarks (ambient events).
+  # Anything a player says to the bot is never rate-limited.
+  reply_min_cooldown_seconds: 60
+  # Chance ([0,1]) that an ambient event (kill/loot/zone-change) is even shown
+  # to the model; the model may still stay silent. Default 0.1 = moderate;
+  # 0 turns ambient remarks off. They are spoken in ordinary /say.
+  ambient_reply_probability: 0.1
+
+soap:
+  # Stage 5. Requires SOAP.Enabled=1 in AzerothCore's worldserver.conf too
+  # (off by default there as well). Leave `enabled: false` to disable
+  # bot_exec_command/bot_inspect entirely.
+  enabled: false
+  url: "http://127.0.0.1:7878/"
+  username: "soapaccount"
+  # Name of the env var holding the SOAP account's password:
+  #   export WOW_LLM_SOAP_PASSWORD=...
+  password_env: "WOW_LLM_SOAP_PASSWORD"
+
+webui:
+  # Dashboard (recent chat/ambient events) + a form that edits
+  # reply_min_cooldown_seconds / ambient_reply_probability / llm.model and
+  # writes them to this file; restart the gateway for changes to apply.
+  # On by default. If the password env var below is unset, a random
+  # password is generated and printed in the log at startup.
+  enabled: true
+  listen: ":8789"
+  username: "admin"
+  # Name of the env var holding the dashboard's Basic Auth password:
+  #   export WOW_LLM_WEBUI_PASSWORD=...
+  password_env: "WOW_LLM_WEBUI_PASSWORD"
+  # How many recent events the in-memory ring buffer keeps (not persisted
+  # to disk; see internal/eventlog).
+  event_log_capacity: 500

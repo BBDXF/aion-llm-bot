@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aion-llm-bot · 控制台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141b28'/%3E%3Cpath d='M6 9l4 14 6-9 6 9 4-14' stroke='%238db1f7' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+<script>
+  // 主题:localStorage 记忆(auto / light / dark),首次访问默认浅色;
+  // auto 跟随系统。在首屏绘制前把 data-theme 写到 <html> 上,避免闪烁。
+  (function () {
+    var pref = 'light';
+    try {
+      var s = localStorage.getItem('wow-llm-theme');
+      if (s === 'auto' || s === 'light' || s === 'dark') pref = s;
+    } catch (_) { /* 隐私模式下当默认 */ }
+    var dark = pref === 'dark' ||
+      (pref === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.themePref = pref;
+  })();
+</script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="7" fill="var(--accent-soft)" stroke="var(--accent-border)"/>
+      <path d="M6 9l4 14 6-9 6 9 4-14" stroke="var(--accent)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="brand-text">
+      <h1>aion-llm-bot</h1>
+      <span class="brand-sub">运行控制台</span>
+    </div>
+  </div>
+  <div class="statusbar" id="statusbar">
+    <span class="chip"><span class="dot"></span>加载中…</span>
+  </div>
+  <div class="theme-switch" id="themeSwitch" role="group" aria-label="主题">
+    <button type="button" data-theme-pref="auto" aria-pressed="false" title="跟随系统">自动</button>
+    <button type="button" data-theme-pref="light" aria-pressed="false" title="浅色主题">浅色</button>
+    <button type="button" data-theme-pref="dark" aria-pressed="false" title="深色主题">深色</button>
+  </div>
+  <button class="btn btn-ghost btn-about" id="aboutBtn" type="button" title="关于本项目" aria-label="关于" aria-haspopup="dialog">
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.4"/>
+      <path d="M8 7.4v3.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      <circle cx="8" cy="4.7" r="1" fill="currentColor"/>
+    </svg>
+    <span>关于</span>
+  </button>
+</header>
+
+<div class="alerts" id="alerts" hidden></div>
+
+<nav class="tabs" id="tabs" aria-label="视图">
+  <button class="tab is-active" data-view="conversations" type="button">交互记录</button>
+  <button class="tab" data-view="logs" type="button">Gateway 日志</button>
+  <button class="tab" data-view="bots" type="button">在线角色</button>
+  <button class="tab" data-view="gm" type="button">GM 工具</button>
+  <button class="tab" data-view="settings" type="button">设置</button>
+</nav>
+
+<main class="main">
+
+  <!-- ═══════════ 对话 ═══════════ -->
+  <section class="view is-active" id="view-conversations">
+    <div class="toolbar">
+      <input type="search" id="convSearch" class="input input-search" placeholder="搜索消息、名字、prompt…" autocomplete="off">
+      <select id="convBot" class="input" aria-label="按 bot 过滤">
+        <option value="">全部 bot</option>
+      </select>
+      <select id="convChannel" class="input" aria-label="按渠道过滤">
+        <option value="">全部渠道</option>
+        <option value="whisper">悄悄话</option>
+        <option value="party">队伍</option>
+        <option value="ambient">环境</option>
+      </select>
+      <button class="ktoggle" id="convDialogOnly" type="button" aria-pressed="false"
+        title="只显示玩家消息和 bot 回复，隐藏模型/查询/投递等过程行">只看对话</button>
+      <div class="kindtoggles" id="kindToggles" role="group" aria-label="按类型过滤">
+        <button class="ktoggle is-on" data-group="human" type="button">玩家消息</button>
+        <button class="ktoggle is-on" data-group="process" type="button">过程</button>
+        <button class="ktoggle is-on" data-group="reply" type="button">Bot 回复</button>
+        <button class="ktoggle is-on" data-group="silent" type="button">沉默</button>
+        <button class="ktoggle is-on" data-group="error" type="button">错误</button>
+        <button class="ktoggle is-on" data-group="system" type="button">系统</button>
+      </div>
+    </div>
+    <div class="scroll" id="convScroll">
+      <div class="timeline" id="convList"></div>
+      <div class="empty" id="convEmpty" hidden>
+        <p class="empty-title">还没有事件</p>
+        <p>确认 AC 已连接，并在游戏里给 bot 发悄悄话，或在队伍里说话。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ Gateway 日志 ═══════════ -->
+  <section class="view" id="view-logs">
+    <div class="toolbar">
+      <input type="search" id="logSearch" class="input input-search" placeholder="过滤日志…" autocomplete="off">
+      <button class="btn" id="logPause" type="button">暂停滚动</button>
+      <button class="btn btn-ghost" id="logClear" type="button">清空视图</button>
+      <span class="toolbar-count" id="logCount"></span>
+    </div>
+    <div class="scroll logscroll" id="logScroll">
+      <div class="loglist" id="logList"></div>
+      <div class="empty" id="logEmpty" hidden>
+        <p class="empty-title">暂无日志</p>
+        <p>gateway 运行日志会实时出现在这里。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 在线 Bot ═══════════ -->
+  <section class="view" id="view-bots">
+    <div class="toolbar">
+      <span class="toolbar-count" id="botsCount"></span>
+      <button class="btn btn-ghost" id="botsRefresh" type="button">刷新</button>
+    </div>
+    <div class="scroll">
+      <div class="online">
+        <h2 class="online-h">在线玩家 <span class="online-n" id="playersN"></span></h2>
+        <div class="olist" id="playersList"></div>
+        <h2 class="online-h">LLM Bot <span class="online-n" id="botsN"></span></h2>
+        <div class="olist" id="botsGrid"></div>
+        <div class="empty" id="botsEmpty" hidden></div>
+        <h2 class="online-h">随机 Bot 命名 <span class="online-n" id="namesN"></span></h2>
+        <div class="olist">
+          <p class="hint">只改数据库里的角色名,不改游戏服务端代码。直接在下面改名字,或用按钮批量处理,再点「应用」:服务器会重启(约几分钟,玩家掉线),重启前改名。名字 2-12 个字,不能和其他角色重名。</p>
+          <p class="hint">允许的字符:<b>汉字</b>或<b>英文字母</b>(一个名字里不能混用汉字和字母),不能用数字、空格和 <code>-</code> <code>_</code> <code>.</code> <code>·</code> 等 ASCII 标点 —— 游戏登录时的名字检查(CheckPlayerName)会拒绝,那个 bot 将无法上线。分隔符只能从下面选:<code>－</code> <code>＿</code> <code>．</code> 是全角符号,<code>丶</code> 是汉字,游戏都允许。带分隔符的名字在客户端的显示未实测。</p>
+          <p class="hint">分隔符
+            <select id="namesSep" class="input"><option>－</option><option>＿</option><option>．</option><option>丶</option><option value="">(无)</option></select>
+            <button class="btn" id="namesPrefix" type="button">加职业前缀</button>
+            <button class="btn" id="namesRandom" type="button">换成随机中文网名(带前缀)</button>
+            <button class="btn btn-ghost" id="namesReset" type="button">还原</button>
+            <select id="namesDelay" class="input" title="延后多久重启"><option value="5">立即(5 秒)</option><option value="60">1 分钟后</option><option value="300">5 分钟后</option><option value="600">10 分钟后</option><option value="1800">30 分钟后</option><option value="3600">1 小时后</option></select> <button class="btn" id="namesApply" type="button" hidden>应用并重启服务器</button>
+            <span id="namesMsg"></span></p>
+          <div id="namesList"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ GM 工具 + 命令参考 ═══════════ -->
+  <section class="view" id="view-gm">
+    <div class="scroll">
+      <div class="online gmwrap">
+        <div class="gm-head">
+          <h2 class="online-h">GM 工具</h2>
+          <p class="hint cmdnote">常用操作在这里直接执行,不用登录 GM 账号进游戏打字。命令通过 worldserver 控制台执行(仅一键镜像支持);金币和物品发到角色邮箱,需要玩家在游戏里打开邮箱领取。<b>目标只选普通玩家角色(不含随机 bot / 拍卖行 bot)</b>。</p>
+        </div>
+
+        <div class="gm-target olist" id="gmTargetBox">
+          <div class="gm-target-row">
+            <label class="gm-label" for="gmTargetSearch">目标角色</label>
+            <div class="gm-search-wrap">
+              <input class="input gm-target-input" id="gmTargetSearch" type="search" placeholder="输入角色名或账号搜索，例如 小德之神 / PLAYER2" autocomplete="off" spellcheck="false">
+              <div class="gm-suggest" id="gmSuggest" hidden></div>
+            </div>
+            <button class="btn btn-ghost" id="gmTargetClear" type="button" hidden>清除</button>
+          </div>
+          <div class="gm-target-selected" id="gmTargetSelected" hidden></div>
+          <div class="hint gm-target-hint" id="gmTargetHint">还没有选择目标角色。搜索并点选一个玩家角色后再执行操作。</div>
+        </div>
+
+        <div class="gm-grid">
+          <section class="gm-card" id="gmCardMoney">
+            <h3 class="gm-card-h">发放金币</h3>
+            <p class="hint gm-card-note">通过邮箱发给目标角色，玩家打开邮箱领取。1 金 = 100 银 = 10000 铜。</p>
+            <div class="gm-money-row">
+              <label class="gm-field"><span>金</span><input class="input gm-num" id="gmGold" type="number" min="0" max="200000" step="1" value="100" inputmode="numeric"></label>
+              <label class="gm-field"><span>银</span><input class="input gm-num" id="gmSilver" type="number" min="0" max="99" step="1" value="0" inputmode="numeric"></label>
+              <label class="gm-field"><span>铜</span><input class="input gm-num" id="gmCopper" type="number" min="0" max="99" step="1" value="0" inputmode="numeric"></label>
+            </div>
+            <div class="gm-actions">
+              <button class="btn btn-primary" id="gmMoneyBtn" type="button" disabled>发送到邮箱</button>
+              <span class="gm-msg" id="gmMoneyMsg" role="status"></span>
+            </div>
+          </section>
+
+          <section class="gm-card" id="gmCardItem">
+            <h3 class="gm-card-h">发放物品</h3>
+            <p class="hint gm-card-note">填物品 ID 查询名称，再决定数量。一封信最多 12 组（按物品堆叠数计算），唯一物品受最大持有数限制。</p>
+            <div class="gm-item-row">
+              <label class="gm-field gm-item-id"><span>物品 ID</span><input class="input gm-num" id="gmItemId" type="number" min="1" step="1" placeholder="例如 6948" inputmode="numeric"></label>
+              <button class="btn" id="gmItemLookup" type="button">查询</button>
+              <label class="gm-field gm-item-count"><span>数量</span><input class="input gm-num" id="gmItemCount" type="number" min="1" step="1" value="1" inputmode="numeric"></label>
+            </div>
+            <div class="gm-item-info" id="gmItemInfo" hidden></div>
+            <div class="gm-actions">
+              <button class="btn btn-primary" id="gmItemBtn" type="button" disabled>发送到邮箱</button>
+              <span class="gm-msg" id="gmItemMsg" role="status"></span>
+            </div>
+          </section>
+
+          <section class="gm-card" id="gmCardChar">
+            <h3 class="gm-card-h">角色调整</h3>
+            <p class="hint gm-card-note">设置等级对在线/离线角色都生效;重置天赋离线角色下次登录生效。请确认选中的是目标角色。</p>
+            <div class="gm-char-row">
+              <label class="gm-field"><span>设置等级 (1-80)</span><input class="input gm-num" id="gmLevel" type="number" min="1" max="80" step="1" placeholder="80" inputmode="numeric"></label>
+              <button class="btn" id="gmLevelBtn" type="button" disabled>设置等级</button>
+            </div>
+            <div class="gm-actions gm-actions-second">
+              <button class="btn" id="gmResetTalentsBtn" type="button" disabled>重置天赋</button>
+              <span class="gm-msg" id="gmCharMsg" role="status"></span>
+            </div>
+          </section>
+
+          <section class="gm-card" id="gmCardServer">
+            <h3 class="gm-card-h">服务器</h3>
+            <p class="hint gm-card-note">全服公告会在所有在线玩家聊天框显示;保存会把在线角色数据立刻落库。</p>
+            <div class="gm-announce-row">
+              <input class="input gm-announce" id="gmAnnounceText" type="text" maxlength="300" placeholder="输入全服公告内容（不超过 300 字，不能换行）" autocomplete="off">
+              <button class="btn" id="gmAnnounceBtn" type="button">发送公告</button>
+            </div>
+            <div class="gm-actions">
+              <button class="btn" id="gmSaveBtn" type="button">保存所有角色</button>
+              <span class="gm-msg" id="gmServerMsg" role="status"></span>
+            </div>
+          </section>
+        </div>
+
+
+      <div class="gm-ref-head">
+        <h2 class="online-h">命令参考</h2>
+        <p class="hint cmdnote">以下是在游戏内聊天框(用 <b>gm</b> 账号,GM 等级 3,默认密码 wowllm,命令以 <code>.</code> 开头)或控制台里用的命令,作用于当前选中的目标(没选中就是自己)。点击命令可复制。标「未验证」的没在本镜像里实测过。</p>
+        <div class="gm-ref-filter">
+          <input class="input input-search" id="gmRefSearch" type="search" placeholder="筛选命令或说明…" autocomplete="off" aria-label="筛选命令参考">
+          <span class="hint" id="gmRefCount"></span>
+        </div>
+      </div>
+      <div class="cmds" id="gmRef">
+        <h2 class="online-h">加钱</h2>
+        <p class="hint cmdnote">游戏内聊天框的 <code>.modify money</code> 单位是铜币:1 银 = 100,1 金 = 10000,作用于当前选中目标(没选中就是自己);上面的「发放金币」走服务器邮箱,玩家打开邮箱领取。控制台也可以用 <code>.send money 角色名 "标题" "正文" 100g</code> 发钱邮件。</p>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify money 1000000</code><span class="cmddesc">加 100 金</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify money -500000</code><span class="cmddesc">扣 50 金(负数就是扣)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify money -2000000000</code><span class="cmddesc">大额扣钱,把钱清到接近 0(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.send money 小德之神 "GM 金币" "来自 GM 工具的金币发放" 1000000</code><span class="cmddesc">控制台/邮箱:给角色发 100 金(金额单位是铜币,也支持 100g 写法)</span></div>
+        </div>
+        <h2 class="online-h">加装备 / 物品</h2>
+        <p class="hint cmdnote">需要物品 ID:到 db.nfuwow.com 或 wowhead 搜物品,地址里的数字就是 ID;也可以游戏里用 .lookup item 查(中文名能否查到取决于数据库有没有中文本地化,未验证)。背包满了会失败。</p>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">.lookup item 秩序</code><span class="cmddesc">按名字查物品 ID(未验证中文)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.additem 49623</code><span class="cmddesc">给目标一件物品(ID 49623,暗月之魂)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.send items 小德之神 "GM 物品" "来自 GM 工具的物品发放" 6948:1</code><span class="cmddesc">控制台/邮箱:给角色发物品,一封信最多 12 组</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.additem 6948 5</code><span class="cmddesc">给 5 个(数量写在 ID 后面)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.additem 6948 -5</code><span class="cmddesc">扣掉 5 个(负数是删除,未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.additemset 1</code><span class="cmddesc">给整套装备(套装 ID)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">autogear</code><span class="cmddesc">悄悄话给 bot:自动按等级配装</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">autogear reset</code><span class="cmddesc">悄悄话给 bot:脱光重新配装</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">maintenance</code><span class="cmddesc">悄悄话给 bot:学全技能、补药水、附魔、修装备</span></div>
+        </div>
+        <h2 class="online-h">升级 / 学技能</h2>
+        <p class="hint cmdnote">选中 bot 再用 GM 命令,等于给那个 bot 升级。升完最好让 bot 再 maintenance + autogear。</p>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">.character level 80</code><span class="cmddesc">把目标直接设成 80 级(也能往低调)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.levelup 5</code><span class="cmddesc">目标升 5 级</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.learn all my spells</code><span class="cmddesc">学会本职业全部可学技能(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.learn all my talents</code><span class="cmddesc">学会全部天赋(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.maxskill</code><span class="cmddesc">武器/专业技能点满(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify talentpoints 10</code><span class="cmddesc">加 10 点天赋</span></div>
+        </div>
+        <h2 class="online-h">bot 自动做任务 / 自己练级</h2>
+        <p class="hint cmdnote">队伍里的 bot 默认只跟着你。下面是 playerbots 命令:悄悄话发给单个 bot,小队频道发给全队。co 是战斗策略,nc 是非战斗策略。详见仓库 docs/playerbots-commands.md。</p>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">nc +new rpg,+grind,-follow</code><span class="cmddesc">不再跟随,自己做任务、练级(官方 wiki 的写法)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">nc +follow,-new rpg,-grind</code><span class="cmddesc">恢复跟随(按语法推断,wiki 没写)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">nc ?</code><span class="cmddesc">查询这个 bot 当前的非战斗策略</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">co ?</code><span class="cmddesc">查询战斗策略</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">grind</code><span class="cmddesc">攻击附近任何目标</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">follow</code><span class="cmddesc">回来跟着我</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">stay</code><span class="cmddesc">原地不动</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">summon</code><span class="cmddesc">把 bot 召唤到我身边</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">leave</code><span class="cmddesc">bot 退出队伍</span></div>
+        </div>
+        <h2 class="online-h">无敌 / 加速 / GM 状态</h2>
+        <p class="hint cmdnote">这些是 AzerothCore 的 GM 命令,gm 账号(等级 3)可用,作用于选中的目标或自己。<b>都没在本镜像里实测过</b>,个别命令名在不同版本可能略有差异,提示「没有这个命令」时用 <code>.help 关键字</code> 查(例如 <code>.help cheat</code>)。</p>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">.gm on  /  .gm off</code><span class="cmddesc">进入/退出 GM 模式(头顶 GM 标记,不会被怪攻击等,具体表现未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cheat god on</code><span class="cmddesc">无敌:不受伤害,off 关闭(AzerothCore 作弊命令,未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cheat casttime on</code><span class="cmddesc">施法无读条(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cheat cooldown on</code><span class="cmddesc">技能无冷却(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cheat power on</code><span class="cmddesc">技能不耗蓝/怒气/能量(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cheat taxi on</code><span class="cmddesc">飞行点全部点亮(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cheat waterwalk on</code><span class="cmddesc">水上行走(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cheat status</code><span class="cmddesc">查看当前开了哪些作弊</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.gm fly on</code><span class="cmddesc">飞行,off 关闭</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.gm visible off</code><span class="cmddesc">隐身(别人看不见我),on 恢复</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.gm chat on</code><span class="cmddesc">聊天带 GM 标记</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify speed all 3</code><span class="cmddesc">移动速度 3 倍(全部类型,范围大约 0.1-50);只改跑速用 .modify speed 3</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify speed fly 5</code><span class="cmddesc">飞行速度 5 倍</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify scale 2</code><span class="cmddesc">体型放大 2 倍(0.1-10)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify hp 99999</code><span class="cmddesc">生命值上限设为 99999(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify mana 99999</code><span class="cmddesc">法力值上限(未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify mount 14337 3</code><span class="cmddesc">骑上指定模型的坐骑并设速度(模型 ID 乱填可能显示异常,未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.explorecheat 1</code><span class="cmddesc">地图全部点亮(0 关闭,未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.aura 25780</code><span class="cmddesc">给目标一个光环/增益(法术 ID),如 25780 正义之怒</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.unaura all</code><span class="cmddesc">去掉目标身上所有光环</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cast 1459</code><span class="cmddesc">让目标释放一个法术(ID)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.die  /  .damage 1000</code><span class="cmddesc">让目标死亡 / 对目标造成伤害(测试用)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.dismount</code><span class="cmddesc">下坐骑</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.morph 6</code><span class="cmddesc">变身成指定模型,.demorph 变回来</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.help cheat</code><span class="cmddesc">列出某类命令(把 cheat 换成 gm、modify、character 等)</span></div>
+        </div>
+        <h2 class="online-h">传送 / 移动</h2>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">.gps</code><span class="cmddesc">查看当前坐标和地图</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.tele 暴风城</code><span class="cmddesc">传送到预设地点(名字用 .lookup tele 查)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.lookup tele 城</code><span class="cmddesc">查预设传送点</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.summon 角色名</code><span class="cmddesc">把某个玩家/在线 bot 拉到我身边</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.appear 角色名</code><span class="cmddesc">传送到某个玩家/bot 身边</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.gm fly on</code><span class="cmddesc">开启飞行</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.modify speed all 3</code><span class="cmddesc">移动速度 3 倍</span></div>
+        </div>
+        <h2 class="online-h">还原 / 重置</h2>
+        <p class="hint cmdnote">重置天赋可以给离线角色用(下次登录生效);<b>.reset spells / .reset stats 只能对选中的在线角色使用</b>,离线角色执行会让 worldserver 崩溃。</p>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">.reset talents</code><span class="cmddesc">重置目标的天赋(也可用天赋 NPC)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.reset spells</code><span class="cmddesc">重置目标的技能(只在选中在线角色时用;离线角色会崩服,未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.reset stats</code><span class="cmddesc">重置属性点(只在选中在线角色时用;离线角色会崩服,未验证)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.character level 1</code><span class="cmddesc">把目标降回 1 级(未验证,技能和装备不会自动清)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.revive</code><span class="cmddesc">复活目标</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.cooldown</code><span class="cmddesc">清除目标的技能冷却</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">reset</code><span class="cmddesc">悄悄话给 bot:清掉它当前的动作(施法、移动等)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">reset botAI</code><span class="cmddesc">悄悄话给 bot:重置 bot 的 AI 设置</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">nc !</code><span class="cmddesc">悄悄话给 bot:非战斗策略恢复默认(co ! 同理)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">autogear reset</code><span class="cmddesc">bot 脱光重新配装</span></div>
+        </div>
+        <h2 class="online-h">管理 bot</h2>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">.playerbots bot add 角色名</code><span class="cmddesc">让你自己账号下的角色作为 bot 登录</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.playerbots bot remove 角色名</code><span class="cmddesc">让它下线</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.playerbots bot add *</code><span class="cmddesc">队里所有你账号下的 bot 登录</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.playerbots bot addclass 法师</code><span class="cmddesc">召一个随机 bot(dk 是死骑)</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.playerbots bot init=auto 角色名</code><span class="cmddesc">把 bot 重置到你的等级并自动配装(未验证)</span></div>
+        </div>
+        <h2 class="online-h">服务器</h2>
+        <p class="hint cmdnote">把所有随机 bot 删掉重建(改名字、清进度)请到控制台「在线角色」页底部,不要手工删库。</p>
+        <div class="olist">
+          <div class="cmdrow"><code class="cmd" title="点击复制">.server info</code><span class="cmddesc">服务器版本、在线人数、运行时间</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.saveall</code><span class="cmddesc">立即保存所有在线角色</span></div>
+          <div class="cmdrow"><code class="cmd" title="点击复制">.server shutdown 30</code><span class="cmddesc">30 秒后关服(容器会自动重启吗取决于 compose 设置)</span></div>
+        </div>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 设置 ═══════════ -->
+  <section class="view" id="view-settings">
+    <div class="settings-layout">
+
+      <nav class="settings-nav" id="settingsNav" aria-label="设置分组">
+        <button class="snav-item is-active" data-sec="basic" type="button">基础配置</button>
+        <button class="snav-item" data-sec="levels" data-panel="levelPanel" type="button" hidden>bot 等级分布</button>
+        <button class="snav-item" data-sec="ahbot" data-panel="ahPanel" type="button" hidden>拍卖行机器人</button>
+        <button class="snav-item" data-sec="restart" data-panel="restartPanel" type="button" hidden>延后重启</button>
+        <button class="snav-item" data-sec="fullcfg" type="button">完整配置（只读）</button>
+      </nav>
+
+      <div class="scroll settings-content" id="settingsContent">
+
+        <form class="setsec settings" id="cfgForm" data-sec="basic" autocomplete="off">
+          <div class="alert" id="cfgAlert" hidden></div>
+
+          <div class="field">
+            <label for="cfgCooldown">reply_min_cooldown_seconds</label>
+            <input class="input" type="number" min="0" step="1" id="cfgCooldown" name="replyMinCooldownSeconds">
+            <p class="hint">同一个 bot 两次回复之间的最小冷却时间（秒），0 表示不限制。</p>
+          </div>
+
+          <div class="field">
+            <label for="cfgAmbient">ambient_reply_probability</label>
+            <input class="input" type="number" min="0" max="1" step="0.01" id="cfgAmbient" name="ambientReplyProbability">
+            <p class="hint">环境事件（击杀、拾取、切等级地图等）触发 bot 插话的概率，0–1 之间。</p>
+          </div>
+
+          <div class="field">
+            <label for="cfgModel">llm model</label>
+            <input class="input input-mono" type="text" id="cfgModel" name="llmModel" placeholder="例如 claude-sonnet-4.5">
+            <p class="hint">使用的 LLM 模型名，需与 llm.base_url 对应的服务商匹配。</p>
+          </div>
+
+          <div class="field">
+            <label for="cfgPrompt">额外提示词</label>
+            <textarea class="input input-mono" id="cfgPrompt" name="promptExtra" rows="8" placeholder="追加到每个 bot 的 system prompt…"></textarea>
+            <p class="hint">追加到每个 bot 的 system prompt 末尾；单个角色单独的提示词请在 config.yaml 的 prompt.bots 里写。</p>
+          </div>
+
+          <div class="settings-actions">
+            <button class="btn btn-primary" type="submit" id="cfgSave">保存</button>
+            <span class="hint">保存到 config.yaml，重启 gateway 后生效。</span>
+          </div>
+        </form>
+
+        <section class="setsec" data-sec="levels" id="levelPanel" hidden>
+          <div class="setsec-head">
+            <h2>bot 等级分布</h2>
+            <p class="note">每次启动游戏服务器后会自动按真人平均等级分配一次:60% 的随机 bot 在平均等级上下 10 级,10% 更低,30% 更高。不会定时重算(重新定级会打断 bot 当前的进度)。想现在重算,点下面的按钮;bot 会在几分钟内陆续调整(playerbots 自己渐进处理)。</p>
+          </div>
+          <div class="olist">
+            <div class="cmdrow"><span id="levelInfo" class="cmddesc">读取中…</span></div>
+            <div class="cmdrow"><button class="btn" id="levelApply" type="button">按当前真人等级重新分配 bot 等级</button><span id="levelMsg" class="hint"></span></div>
+          </div>
+        </section>
+
+        <section class="setsec" data-sec="ahbot" id="ahPanel" hidden>
+          <div class="setsec-head">
+            <h2>拍卖行机器人</h2>
+            <p class="note">一键镜像默认开启:首次启动会建一个专用账号 ahbot 和一个角色,机器人往拍卖行挂物品、收购玩家挂的物品。装满要几个小时。开关、数量、价格等在「游戏参数 → 拍卖行」里改(重启游戏服务器后生效);下面的按钮立即对运行中的服务器生效。</p>
+          </div>
+          <div class="olist">
+            <div class="cmdrow"><span id="ahInfo" class="cmddesc">读取中…</span></div>
+            <div class="cmdrow">
+              <button class="btn" id="ahUpdate" type="button">立即上架一轮</button>
+              <button class="btn btn-ghost" id="ahReload" type="button">重读配置</button>
+              <button class="btn btn-ghost" id="ahEmpty" type="button">清空机器人的拍卖</button>
+              <span id="ahMsg" class="hint"></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="setsec" data-sec="restart" id="restartPanel" hidden>
+          <div class="setsec-head">
+            <h2>延后重启</h2>
+            <p class="note">改了配置要重启 gateway 才生效(几秒,期间 bot 不回话);重启游戏服务器大约几分钟,玩家会掉线,游戏里会有服务器自己的倒计时提示。延后可以让你先通知玩家。</p>
+          </div>
+          <div class="olist">
+            <div class="cmdrow"><span class="cmddesc rst-label">Gateway</span>
+              <select id="rstGwDelay" class="input"><option value="5">立即(5 秒)</option><option value="60">1 分钟后</option><option value="300">5 分钟后</option><option value="600">10 分钟后</option><option value="1800">30 分钟后</option><option value="3600">1 小时后</option></select>
+              <button class="btn" id="rstGw" type="button">重启 gateway</button>
+              <span id="rstGwState" class="hint"></span></div>
+            <div class="cmdrow"><span class="cmddesc rst-label">游戏服务器</span>
+              <select id="rstSrvDelay" class="input"><option value="5">立即(5 秒)</option><option value="60">1 分钟后</option><option value="300">5 分钟后</option><option value="600">10 分钟后</option><option value="1800">30 分钟后</option><option value="3600">1 小时后</option></select>
+              <button class="btn" id="rstSrv" type="button">重启游戏服务器</button>
+              <span id="rstSrvState" class="hint"></span></div>
+          </div>
+        </section>
+
+        <section class="setsec" data-sec="fullcfg">
+          <div class="setsec-head">
+            <h2>完整配置（只读）</h2>
+            <p class="note">这些参数只能编辑 config.yaml（或环境变量）后重启 gateway；上面的表单只写回少数热字段。密钥类参数只显示「已设置 / 未设置」或打码后的值，不会暴露内容。</p>
+          </div>
+          <div class="fullcfg-body" id="fullCfgBody">
+            <p class="hint">加载中…</p>
+          </div>
+        </section>
+
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<dialog class="about" id="aboutDialog" aria-labelledby="aboutTitle">
+  <div class="about-head">
+    <h2 id="aboutTitle">关于</h2>
+    <button class="about-close" id="aboutClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
+        <path d="M2.5 2.5l9 9M11.5 2.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+    </button>
+  </div>
+  <div class="about-body">
+    <p class="about-lede"><b>Wow_LLM_AC_BOT</b> —— 让 AzerothCore + mod-playerbots 的机器人用大模型说话。</p>
+
+    <h3 class="about-h">相关仓库</h3>
+    <ul class="about-repos">
+      <li>
+        <a href="https://github.com/BBDXF/aion-llm-bot" target="_blank" rel="noopener noreferrer">BBDXF/aion-llm-bot</a>
+        <span>网关、控制台、Lua 脚本、文档（本项目）</span>
+      </li>
+      <li>
+        <a href="https://github.com/BBDXF/AzerothCore-portable-builds" target="_blank" rel="noopener noreferrer">BBDXF/AzerothCore-portable-builds</a>
+        <span>基础镜像 / 便携构建</span>
+      </li>
+      <li>
+        <a href="https://github.com/BBDXF/mod-llm-bridge" target="_blank" rel="noopener noreferrer">BBDXF/mod-llm-bridge</a>
+        <span>AzerothCore 端桥接模块</span>
+      </li>
+    </ul>
+
+    <h3 class="about-h">Docker 镜像</h3>
+    <p class="about-mono">ghcr.io/bbdxf/aion-llm-bot（一键镜像）</p>
+
+    <div class="about-license">
+      <p><b>本项目仅供学习与研究使用，禁止用于商业用途。</b></p>
+      <p>欢迎贡献代码、提 Issue 和改进意见（GitHub Issues / Pull Request）。</p>
+    </div>
+
+    <p class="about-upstream">本项目基于上游项目 AzerothCore 与 mod-playerbots 构建，它们保留各自的许可证。</p>
+  </div>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

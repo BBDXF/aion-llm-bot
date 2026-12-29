@@ -1,0 +1,5 @@
+pyyaml>=6.0
+# Added with the recognition / TTS steps (docs/voice-design.md section 13):
+#   sherpa-onnx
+#   sounddevice
+#   numpy
