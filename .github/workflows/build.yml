@@ -74,7 +74,7 @@ jobs:
           path: dist
           retention-days: 1
 
-  73:
+  build73:
     name: Aion 7.3 plugin (chat bridge + battle AI, Ant + JDK 8)
     runs-on: ubuntu-latest
     env:
