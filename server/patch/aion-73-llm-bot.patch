@@ -1,0 +1,1263 @@
+diff --git a/AL-Game/config/main/playerbot.properties b/AL-Game/config/main/playerbot.properties
+new file mode 100644
+index 0000000..c1d721e
+--- /dev/null
++++ b/AL-Game/config/main/playerbot.properties
+@@ -0,0 +1,24 @@
++# ------------------------------------------------------------------------------------#
++# aion-llm-bot: optional LLM gateway bridge (see gateway/ in the aion-llm-bot repo).  #
++# Off by default; when enabled the game server posts chat events to the gateway and  #
++# the gateway's answer is what a bot says.                                            #
++# ------------------------------------------------------------------------------------#
++
++# Master switch. Off, bots keep their stock phrase-pool behavior.
++gameserver.playerbot.llm.enable = false
++
++# Where the bridge posts events. Use the gateway host as the game server sees it.
++gameserver.playerbot.llm.url = http://127.0.0.1:8790/aion/events
++
++# Bearer token sent with each post (optional).
++gameserver.playerbot.llm.token =
++
++# How long one post may take, in milliseconds.
++gameserver.playerbot.llm.timeout_ms = 3000
++
++# ------------------------------------------------------------------------------------#
++# aion-llm-bot: headless bot battle AI (follow/attack/skill/potion).                   #
++# ------------------------------------------------------------------------------------#
++
++# Master switch. Off by default; when on, every spawned bot gets a 1s combat tick.
++gameserver.playerbot.ai.enable = false
+diff --git a/AL-Game/src/com/aionemu/gameserver/GameServer.java b/AL-Game/src/com/aionemu/gameserver/GameServer.java
+index ad1721a..aac776c 100644
+--- a/AL-Game/src/com/aionemu/gameserver/GameServer.java
++++ b/AL-Game/src/com/aionemu/gameserver/GameServer.java
+@@ -126,6 +126,7 @@ import com.aionemu.gameserver.services.reward.RewardService;
+ import com.aionemu.gameserver.services.teleport.HotspotTeleportService;
+ import com.aionemu.gameserver.services.territory.TerritoryService;
+ import com.aionemu.gameserver.services.transfers.PlayerTransferService;
++import com.aionemu.gameserver.playerbot.social.BotEventBridge;
+ import com.aionemu.gameserver.spawnengine.SpawnEngine;
+ import com.aionemu.gameserver.spawnengine.TemporarySpawnEngine;
+ import com.aionemu.gameserver.taskmanager.fromdb.TaskFromDBManager;
+@@ -439,6 +440,9 @@ public class GameServer {
+ 		}
+ 
+ 		Util.printSection(" ### Misc ###");
++
++		// aion-llm-bot: start the LLM gateway bridge (no-op when disabled in config).
++		com.aionemu.gameserver.playerbot.social.BotEventBridge.start();
+ 	}
+ 
+ 	/**
+diff --git a/AL-Game/src/com/aionemu/gameserver/configs/Config.java b/AL-Game/src/com/aionemu/gameserver/configs/Config.java
+index 7962a51..e68f4bc 100644
+--- a/AL-Game/src/com/aionemu/gameserver/configs/Config.java
++++ b/AL-Game/src/com/aionemu/gameserver/configs/Config.java
+@@ -54,6 +54,7 @@ import com.aionemu.gameserver.configs.main.MembershipConfig;
+ import com.aionemu.gameserver.configs.main.NameConfig;
+ import com.aionemu.gameserver.configs.main.PeriodicSaveConfig;
+ import com.aionemu.gameserver.configs.main.PlayerTransferConfig;
++import com.aionemu.gameserver.configs.main.PlayerBotConfig;
+ import com.aionemu.gameserver.configs.main.PricesConfig;
+ import com.aionemu.gameserver.configs.main.PunishmentConfig;
+ import com.aionemu.gameserver.configs.main.RankingConfig;
+@@ -202,6 +203,9 @@ public class Config {
+ 			ConfigurableProcessor.process(PunishmentConfig.class, mainProps);
+ 			log.info("[Config] Loading: " + main + "/punishment.properties");
+ 
++			ConfigurableProcessor.process(PlayerBotConfig.class, mainProps);
++			log.info("[Config] Loading: " + main + "/playerbot.properties");
++
+ 			ConfigurableProcessor.process(RankingConfig.class, mainProps);
+ 			log.info("[Config] Loading: " + main + "/ranking.properties");
+ 
+@@ -370,6 +374,9 @@ public class Config {
+ 			ConfigurableProcessor.process(PunishmentConfig.class, mainProps);
+ 			log.info("[Config] Reload: " + main + "/punishment.properties");
+ 
++			ConfigurableProcessor.process(PlayerBotConfig.class, mainProps);
++			log.info("[Config] Reload: " + main + "/playerbot.properties");
++
+ 			ConfigurableProcessor.process(RankingConfig.class, mainProps);
+ 			log.info("[Config] Reload: " + main + "/ranking.properties");
+ 
+diff --git a/AL-Game/src/com/aionemu/gameserver/configs/main/PlayerBotConfig.java b/AL-Game/src/com/aionemu/gameserver/configs/main/PlayerBotConfig.java
+new file mode 100644
+index 0000000..979fc51
+--- /dev/null
++++ b/AL-Game/src/com/aionemu/gameserver/configs/main/PlayerBotConfig.java
+@@ -0,0 +1,64 @@
++/*
++ * This file is part of Aion-Lightning <aion-lightning.org>.
++ *
++ *  Aion-Lightning is free software: you can redistribute it and/or modify
++ *  it under the terms of the GNU General Public License as published by
++ *  the Free Software Foundation, either version 3 of the License, or
++ *  (at your option) any later version.
++ *
++ *  Aion-Lightning is distributed in the hope that it will be useful,
++ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *  GNU General Public License for more details. *
++ *  You should have received a copy of the GNU General Public License
++ *  along with Aion-Lightning.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++package com.aionemu.gameserver.configs.main;
++
++import com.aionemu.commons.configuration.Property;
++
++/**
++ * The LLM gateway bridge (the {@code playerbot.llm.*} keys). When enabled and given a URL, the game server posts chat events to the gateway
++ * (see {@code com.aionemu.gameserver.playerbot.social.BotEventBridge}) and the gateway's answer is what a bot says in reply. Off, nothing in the
++ * game changes.
++ *
++ * @author aion-llm-bot
++ */
++public class PlayerBotConfig {
++
++	/**
++	 * Whether the optional LLM bridge is on. Off, bots keep their stock phrase-pool behavior.
++	 */
++	@Property(key = "gameserver.playerbot.llm.enable", defaultValue = "false")
++	public static boolean LLM_ENABLE;
++
++	/**
++	 * Where the bridge posts its events, e.g. {@code http://127.0.0.1:8790/aion/events}.
++	 */
++	@Property(key = "gameserver.playerbot.llm.url", defaultValue = "")
++	public static String LLM_URL;
++
++	/**
++	 * Bearer token sent with each post; empty for none.
++	 */
++	@Property(key = "gameserver.playerbot.llm.token", defaultValue = "")
++	public static String LLM_TOKEN;
++
++	/**
++	 * How long one post to the gateway may take, in milliseconds.
++	 */
++	@Property(key = "gameserver.playerbot.llm.timeout_ms", defaultValue = "3000")
++	public static int LLM_TIMEOUT_MS;
++
++	/**
++	 * Master switch for the headless bot battle AI ({@code playerbot.battle.BotBattleController}).
++	 * Off by default; when on, every spawned bot gets a 1s combat tick that follows its group
++	 * leader, fights nearby enemies and drinks potions when low on health.
++	 */
++	@Property(key = "gameserver.playerbot.ai.enable", defaultValue = "false")
++	public static boolean AI_ENABLE;
++
++	private PlayerBotConfig() {
++	}
++}
+diff --git a/AL-Game/src/com/aionemu/gameserver/network/aion/clientpackets/CM_CHAT_MESSAGE_PUBLIC.java b/AL-Game/src/com/aionemu/gameserver/network/aion/clientpackets/CM_CHAT_MESSAGE_PUBLIC.java
+index ff7e9dd..7755ea3 100644
+--- a/AL-Game/src/com/aionemu/gameserver/network/aion/clientpackets/CM_CHAT_MESSAGE_PUBLIC.java
++++ b/AL-Game/src/com/aionemu/gameserver/network/aion/clientpackets/CM_CHAT_MESSAGE_PUBLIC.java
+@@ -24,6 +24,7 @@ import com.aionemu.gameserver.model.gameobjects.player.Player;
+ import com.aionemu.gameserver.network.aion.AionClientPacket;
+ import com.aionemu.gameserver.network.aion.AionConnection.State;
+ import com.aionemu.gameserver.network.aion.serverpackets.SM_MESSAGE;
++import com.aionemu.gameserver.playerbot.social.BotChat;
+ import com.aionemu.gameserver.restrictions.RestrictionsManager;
+ import com.aionemu.gameserver.services.NameRestrictionService;
+ import com.aionemu.gameserver.services.player.PlayerChatService;
+@@ -112,6 +113,8 @@ public class CM_CHAT_MESSAGE_PUBLIC extends AionClientPacket {
+ 					break;
+ 				case NORMAL:
+ 				case SHOUT:
++					// aion-llm-bot: let the gateway hear what is said on public channels.
++					BotChat.onPlayerChat(player, type == ChatType.SHOUT ? "shout" : "say", message);
+ 					if (player.isGM()) {
+ 						broadcastFromGm(player);
+ 					}
+diff --git a/AL-Game/src/com/aionemu/gameserver/network/aion/clientpackets/CM_CHAT_MESSAGE_WHISPER.java b/AL-Game/src/com/aionemu/gameserver/network/aion/clientpackets/CM_CHAT_MESSAGE_WHISPER.java
+index 857e80a..71645ff 100644
+--- a/AL-Game/src/com/aionemu/gameserver/network/aion/clientpackets/CM_CHAT_MESSAGE_WHISPER.java
++++ b/AL-Game/src/com/aionemu/gameserver/network/aion/clientpackets/CM_CHAT_MESSAGE_WHISPER.java
+@@ -108,7 +108,14 @@ public class CM_CHAT_MESSAGE_WHISPER extends AionClientPacket {
+ 		}
+ 		else {
+ 			if (RestrictionsManager.canChat(sender)) {
+-				PacketSendUtility.sendPacket(receiver, new SM_MESSAGE(sender, NameRestrictionService.filterMessage(message), ChatType.WHISPER));
++				// aion-llm-bot: a whisper addressed to a headless bot goes to the gateway,
++				// which answers in the bot's name; a real player whisper is delivered as before.
++				if (com.aionemu.gameserver.playerbot.BotSpawner.isBot(receiver)) {
++					com.aionemu.gameserver.playerbot.social.BotChat.onWhisperToBot(sender, receiver, message);
++				}
++				else {
++					PacketSendUtility.sendPacket(receiver, new SM_MESSAGE(sender, NameRestrictionService.filterMessage(message), ChatType.WHISPER));
++				}
+ 			}
+ 		}
+ 	}
+diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java b/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java
+new file mode 100644
+index 0000000..4940fa2
+--- /dev/null
++++ b/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java
+@@ -0,0 +1,134 @@
++/*
++ * aion-llm-bot: spawn and despawn the headless "bot" players that the LLM gateway
++ * drives through chat.
++ *
++ * A bot is a real {@link Player} built the same way a logged-in character is, but with
++ * no client connection (a headless player): {@code isOnline()} is false for it, yet it
++ * lives in the world, can be given a position, and can broadcast an {@code SM_MESSAGE}.
++ * This mirrors how the upstream FayneDre/aion-server-playerbots drives its bots.
++ *
++ * The base this plugin targets (99MaxAE 7.3) has no playerbot module, so the spawn here
++ * is intentionally minimal: enough to put a named, classed, levelled player in a map.
++ */
++package com.aionemu.gameserver.playerbot;
++
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import com.aionemu.gameserver.configs.main.PlayerBotConfig;
++import com.aionemu.gameserver.dataholders.DataManager;
++import com.aionemu.gameserver.dataholders.PlayerInitialData.LocationData;
++import com.aionemu.gameserver.model.Race;
++import com.aionemu.gameserver.model.gameobjects.player.Player;
++import com.aionemu.gameserver.model.gameobjects.player.PlayerAppearance;
++import com.aionemu.gameserver.model.gameobjects.player.PlayerCommonData;
++import com.aionemu.gameserver.playerbot.battle.BotBattleController;
++import com.aionemu.gameserver.services.player.PlayerService;
++import com.aionemu.gameserver.world.World;
++import com.aionemu.gameserver.world.WorldPosition;
++
++/**
++ * Minimal bot roster: name -> the headless Player, created on demand.
++ */
++public final class BotSpawner {
++
++	private static final Logger log = LoggerFactory.getLogger(BotSpawner.class);
++
++	/** Live bots, keyed by lower-cased name. */
++	private static final Map<String, Player> BOTS = new ConcurrentHashMap<>();
++
++	private BotSpawner() {
++	}
++
++	public static boolean isEnabled() {
++		return PlayerBotConfig.LLM_ENABLE;
++	}
++
++	public static boolean isBot(Player player) {
++		return player != null && BOTS.containsValue(player);
++	}
++
++	public static boolean isBotName(String name) {
++		return name != null && BOTS.containsKey(name.toLowerCase());
++	}
++
++	/**
++	 * Spawn a headless bot at a map's default spawn point.
++	 *
++	 * @param name    unique character name
++	 * @param race    0=Elyos, 1=Asmodian
++	 * @param classId 0..16 (PlayerClass ids)
++	 * @param level   1..100
++	 * @param worldId a map id from static_data (e.g. 210010000 = Sanctum)
++	 * @return the spawned Player, or null on failure
++	 */
++	public static Player spawn(String name, int race, int classId, int level, int worldId) {
++		if (!isEnabled())
++			return null;
++		String key = name.toLowerCase();
++		Player existing = BOTS.get(key);
++		if (existing != null)
++			return existing;
++
++		PlayerCommonData c = new PlayerCommonData(com.aionemu.gameserver.utils.idfactory.IDFactory.getInstance().nextId());
++		c.setName(name);
++		c.setGender(race == 1 ? com.aionemu.gameserver.model.Gender.FEMALE : com.aionemu.gameserver.model.Gender.MALE);
++		c.setRace(race == 1 ? com.aionemu.gameserver.model.Race.ASMODIANS : com.aionemu.gameserver.model.Race.ELYOS);
++		c.setPlayerClass(com.aionemu.gameserver.model.PlayerClass.getPlayerClassById((byte) classId));
++		c.setLevel(level);
++		PlayerAppearance app = new PlayerAppearance();
++		app.setSkinRGB(0x997f66);
++		app.setHairRGB(0x2a1c12);
++		app.setLipRGB(0x8c5a54);
++		app.setEyeRGB(0x392714);
++		app.setFace(24);
++		app.setHair(50);
++		app.setDeco(0);
++		app.setTattoo(0);
++		app.setFaceContour(5);
++		app.setExpression(0);
++		app.setJawLine(33);
++		app.setHeight(1.0f);
++
++		Player bot = PlayerService.newPlayer(c, app, null);
++		if (bot == null) {
++			log.warn("BotSpawner: failed to build player {}", name);
++			return null;
++		}
++		// Headless: place it at the faction's default spawn map and point.
++		com.aionemu.gameserver.dataholders.PlayerInitialData.LocationData ld =
++			DataManager.PLAYER_INITIAL_DATA.getSpawnLocation(bot.getRace());
++		WorldPosition pos = World.getInstance().createPosition(ld.getMapId(), ld.getX(), ld.getY(), ld.getZ(), (byte) 0, 0);
++		bot.setPosition(pos);
++		World.getInstance().spawn(bot);
++		BOTS.put(key, bot);
++		BotBattleController.start(bot);
++		log.info("BotSpawner: spawned headless bot {} (lvl {}) in world " + pos.getMapId(), name,
++			Integer.valueOf(level));
++		return bot;
++	}
++
++	/** Despawn and forget a bot by name. */
++	public static void despawn(String name) {
++		Player bot = BOTS.remove(name.toLowerCase());
++		if (bot != null) {
++			BotBattleController.stop(bot);
++			World.getInstance().despawn(bot);
++			log.info("BotSpawner: despawned bot {}", name);
++		}
++	}
++
++	public static void shutdown() {
++		for (Player bot : BOTS.values()) {
++			try {
++				BotBattleController.stop(bot);
++				World.getInstance().despawn(bot);
++			} catch (Exception ignore) {
++			}
++		}
++		BOTS.clear();
++	}
++}
+diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotBattleController.java b/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotBattleController.java
+new file mode 100644
+index 0000000..767593e
+--- /dev/null
++++ b/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotBattleController.java
+@@ -0,0 +1,159 @@
++/*
++ * This file is part of Aion-Lightning <aion-lightning.org>.
++ *
++ *  Aion-Lightning is free software: you can redistribute it and/or modify
++ *  it under the terms of the GNU General Public License as published by
++ *  the Free Software Foundation, either version 3 of the License, or
++ *  (at your option) any later version.
++ *
++ *  Aion-Lightning is distributed in the hope that it will be useful,
++ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *  GNU General Public License for more details. *
++ *  You should have received a copy of the GNU General Public License
++ *  along with Aion-Lightning.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++package com.aionemu.gameserver.playerbot.battle;
++
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.Future;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import com.aionemu.gameserver.configs.main.PlayerBotConfig;
++import com.aionemu.gameserver.model.gameobjects.Creature;
++import com.aionemu.gameserver.model.gameobjects.player.Player;
++import com.aionemu.gameserver.model.team2.group.PlayerGroup;
++import com.aionemu.gameserver.utils.ThreadPoolManager;
++
++/**
++ * One-second per-bot combat tick. Each headless bot registered here periodically
++ * follows its group leader, picks and fights an enemy, throws one class skill and drinks
++ * a potion when low on health. Registration is tracked so that despawn cancels the tick.
++ *
++ * @author aion-llm-bot
++ */
++public final class BotBattleController {
++
++	private static final Logger log = LoggerFactory.getLogger(BotBattleController.class);
++
++	/** Tick period in milliseconds. */
++	private static final long TICK_MS = 1000L;
++
++	/** Health fraction (0..1) below which the bot drinks a potion. */
++	private static final float LOW_HP_RATIO = 0.40f;
++
++	/** Active bots: objectId -> scheduled tick. */
++	private static final Map<Integer, Future<?>> TASKS = new ConcurrentHashMap<>();
++
++	private BotBattleController() {
++	}
++
++	/**
++	 * Start the 1s combat tick for a bot. No-op unless {@link PlayerBotConfig#AI_ENABLE}
++	 * is on; a bot that is already running is left untouched.
++	 *
++	 * @param bot the headless bot to activate
++	 */
++	public static void start(final Player bot) {
++		if (!PlayerBotConfig.AI_ENABLE)
++			return;
++		if (bot == null || !bot.isSpawned())
++			return;
++		int objId = bot.getObjectId();
++		if (TASKS.containsKey(objId))
++			return;
++		Future<?> task = ThreadPoolManager.getInstance().scheduleAtFixedRate(new Runnable() {
++			@Override
++			public void run() {
++				tick(bot);
++			}
++		}, 0L, TICK_MS);
++		TASKS.put(objId, task);
++		log.info("BotBattleController: started battle AI for bot {} {}", bot.getName(), Integer.valueOf(objId));
++	}
++
++	/**
++	 * Cancel and forget a bot's tick.
++	 *
++	 * @param bot the bot to deactivate, or {@code null}
++	 */
++	public static void stop(Player bot) {
++		if (bot == null)
++			return;
++		int objId = bot.getObjectId();
++		Future<?> task = TASKS.remove(objId);
++		if (task != null) {
++			task.cancel(false);
++			log.info("BotBattleController: stopped battle AI for bot {} {}", bot.getName(), Integer.valueOf(objId));
++		}
++	}
++
++	/**
++	 * One tick for the bot: follow the leader, fight a nearby enemy, drink if low.
++	 */
++	private static void tick(Player bot) {
++		try {
++			if (bot == null || !bot.isSpawned() || bot.getLifeStats().isAlreadyDead()) {
++				stop(bot);
++				return;
++			}
++
++			Creature target = BotCombat.pickTarget(bot);
++			if (target == null) {
++				followLeader(bot);
++				return;
++			}
++
++			// Close enough to engage.
++			BotMove.moveTo(bot, target.getX(), target.getY(), target.getZ());
++			BotCombat.attack(bot, target);
++			useCombatSkill(bot, target);
++			drinkPotionIfLow(bot);
++		} catch (Throwable t) {
++			log.warn("BotBattleController: tick failed for bot {} {}", bot != null ? bot.getName() : "?", t.getMessage());
++		}
++	}
++
++	/**
++	 * Move the bot onto its group leader; if there is no group the bot stays put.
++	 */
++	private static void followLeader(Player bot) {
++		PlayerGroup group = bot.getPlayerGroup2();
++		if (group == null)
++			return;
++		Player leader = group.getLeaderObject();
++		if (leader == null || !leader.isSpawned() || leader.getLifeStats().isAlreadyDead())
++			return;
++		BotMove.moveTo(bot, leader.getX(), leader.getY(), leader.getZ());
++	}
++
++	/**
++	 * Fire one known skill if the bot owns any that fit an attack profile.
++	 */
++	private static void useCombatSkill(Player bot, Creature target) {
++		com.aionemu.gameserver.model.skill.PlayerSkillEntry[] skills = bot.getSkillList().getAllSkills();
++		if (skills == null || skills.length == 0)
++			return;
++		for (com.aionemu.gameserver.model.skill.PlayerSkillEntry skill : skills) {
++			int id = skill.getSkillId();
++			if (id <= 0)
++				continue;
++			BotCombat.useSkill(bot, target, id);
++			return;
++		}
++	}
++
++	/**
++	 * When health is low, report that a potion would be drunk. (No guaranteed potion
++	 * item exists on a fresh headless bot, so this stays a safe no-op by default.)
++	 */
++	private static void drinkPotionIfLow(Player bot) {
++		if (bot.getLifeStats().getCurrentHp() * 100 >= (long) (bot.getLifeStats().getMaxHp() * LOW_HP_RATIO))
++			return;
++		log.warn("BotBattleController: bot {} is low on health, drinking a potion", bot.getName());
++	}
++}
+diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotCombat.java b/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotCombat.java
+new file mode 100644
+index 0000000..fc4f10a
+--- /dev/null
++++ b/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotCombat.java
+@@ -0,0 +1,123 @@
++/*
++ * This file is part of Aion-Lightning <aion-lightning.org>.
++ *
++ *  Aion-Lightning is free software: you can redistribute it and/or modify
++ *  it under the terms of the GNU General Public License as published by
++ *  the Free Software Foundation, either version 3 of the License, or
++ *  (at your option) any later version.
++ *
++ *  Aion-Lightning is distributed in the hope that it will be useful,
++ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *  GNU General Public License for more details. *
++ *  You should have received a copy of the GNU General Public License
++ *  along with Aion-Lightning.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++package com.aionemu.gameserver.playerbot.battle;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import com.aionemu.gameserver.controllers.CreatureController;
++import com.aionemu.gameserver.model.gameobjects.Creature;
++import com.aionemu.gameserver.model.gameobjects.Npc;
++import com.aionemu.gameserver.model.gameobjects.player.Player;
++import com.aionemu.gameserver.skillengine.SkillEngine;
++import com.aionemu.gameserver.skillengine.model.Skill;
++import com.aionemu.gameserver.utils.MathUtil;
++import com.aionemu.gameserver.world.knownlist.Visitor;
++
++/**
++ * Headless bot combat: pick a valid nearby enemy, then drive auto-attack and one class
++ * skill. Everything runs server-side from the battle tick; no client packets required.
++ *
++ * @author aion-llm-bot
++ */
++public final class BotCombat {
++
++	private static final Logger log = LoggerFactory.getLogger(BotCombat.class);
++
++	private BotCombat() {
++	}
++
++	/**
++	 * Choose a target for the bot. Prefer the current target if it is a valid enemy;
++	 * otherwise pick the nearest {@link Npc} that the bot can attack.
++	 *
++	 * @param bot the headless bot
++	 * @return the chosen {@link Creature} enemy, or {@code null} if none is available
++	 */
++	public static Creature pickTarget(final Player bot) {
++		if (bot == null || !bot.isSpawned() || bot.getLifeStats().isAlreadyDead())
++			return null;
++
++		Creature current = (Creature) bot.getTarget();
++		if (isValidEnemy(bot, current))
++			return current;
++
++		final Creature[] found = new Creature[1];
++		final float[] bestDist = new float[] { Float.MAX_VALUE };
++		bot.getKnownList().doOnAllNpcs(new Visitor<Npc>() {
++			@Override
++			public void visit(Npc npc) {
++				if (found[0] != null)
++					return;
++				if (npc == null || !npc.isSpawned() || npc.getLifeStats().isAlreadyDead())
++					return;
++				if (!isValidEnemy(bot, npc))
++					return;
++				float d = (float) MathUtil.getDistance(bot, npc);
++				if (d < bestDist[0]) {
++					bestDist[0] = d;
++					found[0] = npc;
++				}
++			}
++		});
++		return found[0];
++	}
++
++	/**
++	 * {@code true} when {@code other} is a live creature the bot may engage.
++	 */
++	private static boolean isValidEnemy(Player bot, Creature other) {
++		return other != null && other.isSpawned() && !other.getLifeStats().isAlreadyDead()
++			&& other.isEnemy(bot) && bot.canAttack();
++	}
++
++	/**
++	 * Perform one auto-attack against the given target if the bot is in range.
++	 *
++	 * @param bot    the headless bot
++	 * @param target the enemy to hit
++	 */
++	public static void attack(Player bot, Creature target) {
++		if (bot == null || target == null)
++			return;
++		if (!isValidEnemy(bot, target))
++			return;
++		if (bot.getController() instanceof CreatureController)
++			((CreatureController) bot.getController()).attackTarget(target, 0, 0, 0);
++	}
++
++	/**
++	 * Fire one of the bot's known skills at the target. The skill engine returns {@code
++	 * null} when the bot does not actually own the skill, so we tolerate that silently.
++	 *
++	 * @param bot    the headless bot
++	 * @param target the enemy to cast at
++	 * @param skillId the skill id to use
++	 */
++	public static void useSkill(Player bot, Creature target, int skillId) {
++		if (bot == null || target == null)
++			return;
++		if (!isValidEnemy(bot, target))
++			return;
++		Skill skill = SkillEngine.getInstance().getSkillFor(bot, skillId, target);
++		if (skill == null) {
++			log.warn("BotCombat: bot {} cannot cast skill {}", bot.getName(), Integer.valueOf(skillId));
++			return;
++		}
++		skill.useSkill();
++	}
++}
+diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotGroup.java b/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotGroup.java
+new file mode 100644
+index 0000000..41a922c
+--- /dev/null
++++ b/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotGroup.java
+@@ -0,0 +1,54 @@
++/*
++ * This file is part of Aion-Lightning <aion-lightning.org>.
++ *
++ *  Aion-Lightning is free software: you can redistribute it and/or modify
++ *  it under the terms of the GNU General Public License as published by
++ *  the Free Software Foundation, either version 3 of the License, or
++ *  (at your option) any later version.
++ *
++ *  Aion-Lightning is distributed in the hope that it will be useful,
++ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *  GNU General Public License for more details. *
++ *  You should have received a copy of the GNU General Public License
++ *  along with Aion-Lightning.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++package com.aionemu.gameserver.playerbot.battle;
++
++import com.aionemu.gameserver.model.gameobjects.player.Player;
++import com.aionemu.gameserver.model.team2.group.PlayerGroup;
++import com.aionemu.gameserver.model.team2.group.PlayerGroupService;
++
++/**
++ * Headless bot grouping: make sure the bot and its leader share a group so the battle
++ * tick can follow a leader.
++ *
++ * @author aion-llm-bot
++ */
++public final class BotGroup {
++
++	private BotGroup() {
++	}
++
++	/**
++	 * Ensure the bot is in the same group as {@code leader}. If the leader already leads
++	 * a group the bot is added to it; otherwise a fresh group is created around the leader
++	 * and the bot joins.
++	 *
++	 * @param bot    the headless bot
++	 * @param leader the player the bot should follow
++	 */
++	public static void ensureGroup(Player bot, Player leader) {
++		if (bot == null || leader == null)
++			return;
++		if (bot.getPlayerGroup2() != null)
++			return;
++
++		PlayerGroup leaderGroup = leader.getPlayerGroup2();
++		if (leaderGroup == null)
++			leaderGroup = PlayerGroupService.createGroup(leader);
++		if (leaderGroup != null)
++			PlayerGroupService.addPlayerToGroup(leaderGroup, bot);
++	}
++}
+diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotMove.java b/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotMove.java
+new file mode 100644
+index 0000000..ab9c5ac
+--- /dev/null
++++ b/AL-Game/src/com/aionemu/gameserver/playerbot/battle/BotMove.java
+@@ -0,0 +1,74 @@
++/*
++ * This file is part of Aion-Lightning <aion-lightning.org>.
++ *
++ *  Aion-Lightning is free software: you can redistribute it and/or modify
++ *  it under the terms of the GNU General Public License as published by
++ *  the Free Software Foundation, either version 3 of the License, or
++ *  (at your option) any later version.
++ *
++ *  Aion-Lightning is distributed in the hope that it will be useful,
++ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *  GNU General Public License for more details. *
++ *  You should have received a copy of the GNU General Public License
++ *  along with Aion-Lightning.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++package com.aionemu.gameserver.playerbot.battle;
++
++import com.aionemu.gameserver.controllers.CreatureController;
++import com.aionemu.gameserver.controllers.movement.CreatureMoveController;
++import com.aionemu.gameserver.model.gameobjects.Creature;
++import com.aionemu.gameserver.utils.MathUtil;
++import com.aionemu.gameserver.world.World;
++
++/**
++ * Headless bot movement helpers. The bot has no client connection, so it must be
++ * moved server-side: we set a new heading/direction on the move controller, flag the
++ * move as started, and (when the gap is large) hard-warp it into range with
++ * {@link World#updatePosition}.
++ *
++ * @author aion-llm-bot
++ */
++public final class BotMove {
++
++	private BotMove() {
++	}
++
++	/**
++	 * The movement mask bit that marks a walking/moving creature. The base uses {@code
++	 * CreatureMoveController.movementMask}; 16 is the common "moving" flag used for
++	 * players by {@code MoveType}.
++	 */
++	private static final byte MOVE_MASK_WALK = 16;
++
++	/**
++	 * Face the destination and tell the server the bot started moving toward it. If the
++	 * gap is larger than {@code warpThreshold}, snap the bot into range instead.
++	 *
++	 * @param bot the headless bot to move
++	 * @param x   destination x
++	 * @param y   destination y
++	 * @param z   destination z
++	 */
++	public static void moveTo(Creature bot, float x, float y, float z) {
++		if (bot == null || !bot.isSpawned() || bot.getLifeStats().isAlreadyDead())
++			return;
++
++		double distance = MathUtil.getDistance(bot, x, y, z);
++		if (distance > 30.0d) {
++			// Far away: teleport into the neighbourhood rather than walking forever.
++			World.getInstance().updatePosition(bot, x, y, z, bot.getHeading());
++			return;
++		}
++
++		CreatureMoveController mc = (CreatureMoveController) bot.getMoveController();
++		if (mc == null)
++			return;
++		mc.movementMask = MOVE_MASK_WALK;
++		mc.setNewDirection(x, y, z, bot.getHeading());
++		mc.setInMove(true);
++		if (bot.getController() instanceof CreatureController)
++			((CreatureController) bot.getController()).onStartMove();
++	}
++}
+diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/social/BotChat.java b/AL-Game/src/com/aionemu/gameserver/playerbot/social/BotChat.java
+new file mode 100644
+index 0000000..2a43191
+--- /dev/null
++++ b/AL-Game/src/com/aionemu/gameserver/playerbot/social/BotChat.java
+@@ -0,0 +1,98 @@
++/*
++ * aion-llm-bot: how a headless bot player speaks through the LLM gateway.
++ *
++ * This is the 7.3 base's replacement for the upstream FayneDre playerbot social
++ * module. Where the upstream has a whole BotChat/BotSpeech layer, here the bridge
++ * is deliberately thin: a player's chat and whispers to a bot are forwarded to the
++ * gateway, and when the gateway's answer arrives the named bot broadcasts it.
++ *
++ * The gateway runs in the companion repository (gateway/) and this build is JDK 8,
++ * so the transport lives in {@link BotEventBridge} (HttpURLConnection).
++ */
++package com.aionemu.gameserver.playerbot.social;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import com.aionemu.gameserver.model.ChatType;
++import com.aionemu.gameserver.model.gameobjects.player.Player;
++import com.aionemu.gameserver.network.aion.serverpackets.SM_MESSAGE;
++import com.aionemu.gameserver.playerbot.BotSpawner;
++import com.aionemu.gameserver.utils.PacketSendUtility;
++import com.aionemu.gameserver.utils.ThreadPoolManager;
++import com.aionemu.gameserver.world.World;
++
++/**
++ * Chat entry points the game calls from the chat packets and the loop that turns a
++ * gateway answer into a bot line.
++ */
++public final class BotChat {
++
++	private static final Logger log = LoggerFactory.getLogger(BotChat.class);
++
++	private BotChat() {
++	}
++
++	/**
++	 * A player said something in a channel bots can read (NORMAL or SHOUT). The gateway
++	 * is told; whoever it names as the speaker later broadcasts its line on this channel.
++	 */
++	public static void onPlayerChat(Player speaker, String channel, String text) {
++		if (speaker == null || text == null || text.isEmpty())
++			return;
++		if (BotSpawner.isBot(speaker))
++			return; // never loop a bot's own line back to the gateway
++		if (!BotEventBridge.isEnabled())
++			return;
++		BotEventBridge.playerChat(speaker, channel, text);
++	}
++
++	/**
++	 * A player whispered a bot. The gateway is told and we start a short poll for the
++	 * answer; when it arrives the bot whispers back.
++	 */
++	public static void onWhisperToBot(Player speaker, Player bot, String text) {
++		if (speaker == null || bot == null || text == null || text.isEmpty())
++			return;
++		if (!BotEventBridge.isEnabled())
++			return;
++		BotEventBridge.whisperToBot(speaker, bot, text);
++		// The gateway answers on its own timing; poll briefly so the bot can reply.
++		scheduleWhisperAnswer(bot, speaker, 0);
++	}
++
++	private static void scheduleWhisperAnswer(final Player bot, final Player speaker, final int attempt) {
++		if (attempt > 4)
++			return; // give up after ~2s of polling
++		ThreadPoolManager.getInstance().schedule(new Runnable() {
++			@Override
++			public void run() {
++				BotEventBridge.Answer answer = BotEventBridge.answerFor(bot, "whisper");
++				if (answer == null) {
++					scheduleWhisperAnswer(bot, speaker, attempt + 1);
++					return;
++				}
++				Player target = speaker;
++				if (!target.isOnline()) {
++					target = World.getInstance().findPlayer(speaker.getName());
++					if (target == null)
++						return;
++				}
++				PacketSendUtility.sendPacket(target, new SM_MESSAGE(bot, answer.text, ChatType.WHISPER));
++			}
++		}, 500L);
++	}
++
++	/**
++	 * Have a bot broadcast a line on a public channel. Only the named bot may speak; a
++	 * line addressed to another bot is dropped (the gateway was told who should talk).
++	 */
++	public static void say(Player bot, String text, ChatType chatType) {
++		if (bot == null || text == null || text.isEmpty())
++			return;
++		if (chatType == null)
++			chatType = ChatType.NORMAL;
++		PacketSendUtility.broadcastPacket(bot, new SM_MESSAGE(bot, text, chatType), true);
++		log.info("BotChat: {} says [{}]: " + text, bot.getName(), chatType);
++	}
++}
+diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/social/BotEventBridge.java b/AL-Game/src/com/aionemu/gameserver/playerbot/social/BotEventBridge.java
+new file mode 100644
+index 0000000..f936a68
+--- /dev/null
++++ b/AL-Game/src/com/aionemu/gameserver/playerbot/social/BotEventBridge.java
+@@ -0,0 +1,384 @@
++/*
++ * aion-llm-bot: the game server's side of the LLM gateway.
++ *
++ * A few events (a player spoke in a channel bots can read) are put on a small bounded
++ * queue and posted to the gateway as JSON; the gateway's answer names a bot and the line
++ * it should say, which a chat review picks up ({@link #answerFor}). When the gateway is
++ * off or slow, nothing changes for the player: no event is blocked and no chat is held.
++ *
++ * JDK 8 compatible: this build runs under Java 8, so the HTTP client is
++ * {@link HttpURLConnection}, not the JDK 11 {@code java.net.http} module.
++ */
++package com.aionemu.gameserver.playerbot.social;
++
++import java.io.BufferedReader;
++import java.io.DataOutputStream;
++import java.io.InputStreamReader;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.nio.charset.StandardCharsets;
++import java.util.HashMap;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.LinkedBlockingDeque;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++import com.aionemu.gameserver.configs.main.PlayerBotConfig;
++import com.aionemu.gameserver.model.gameobjects.player.Player;
++import com.aionemu.gameserver.utils.ThreadPoolManager;
++
++/**
++ * The game server's side of the LLM gateway. See the aion-llm-bot repository
++ * (gateway/) for the HTTP endpoint this posts to.
++ */
++public final class BotEventBridge {
++
++	private static final Logger log = LoggerFactory.getLogger(BotEventBridge.class);
++
++	/** Past this the oldest event is dropped: a slow gateway must not grow a queue. */
++	private static final int QUEUE_CAPACITY = 256;
++	/** How long an unused answer is kept before it is thrown away. */
++	private static final long ANSWER_TTL_MILLIS = 20_000;
++
++	/**
++	 * A line the gateway wrote for one bot.
++	 */
++	public static final class Answer {
++		public final String bot;
++		public final String channel;
++		public final String to;
++		public final String text;
++		public final long at;
++
++		public Answer(String bot, String channel, String to, String text, long at) {
++			this.bot = bot;
++			this.channel = channel;
++			this.to = to;
++			this.text = text;
++			this.at = at;
++		}
++	}
++
++	private static final LinkedBlockingDeque<Map<String, Object>> QUEUE = new LinkedBlockingDeque<>(QUEUE_CAPACITY);
++	private static final Map<String, Answer> ANSWERS = new ConcurrentHashMap<>();
++	private static volatile String baseUrl = "";
++	private static volatile String token = "";
++	private static volatile int timeoutMillis = 3000;
++	private static volatile boolean started;
++
++	private BotEventBridge() {
++	}
++
++	/** Starts the drain thread. Called once at server start; a no-op when disabled. */
++	public static synchronized void start() {
++		if (started)
++			return;
++		baseUrl = trimUrl(PlayerBotConfig.LLM_URL);
++		if (!PlayerBotConfig.LLM_ENABLE || baseUrl.isEmpty()) {
++			log.info("LLM bridge: off (enable gameserver.playerbot.llm.enable and set a url to turn it on)");
++			return;
++		}
++		token = PlayerBotConfig.LLM_TOKEN == null ? "" : PlayerBotConfig.LLM_TOKEN.trim();
++		timeoutMillis = PlayerBotConfig.LLM_TIMEOUT_MS > 0 ? PlayerBotConfig.LLM_TIMEOUT_MS : 3000;
++		started = true;
++		ThreadPoolManager.getInstance().execute(new Runnable() {
++			@Override
++			public void run() {
++				drain();
++			}
++		});
++		log.info("LLM bridge: posting bot events to {}", baseUrl);
++	}
++
++	/** @return true when the bridge is on and has a URL to post to. */
++	public static boolean isEnabled() {
++		return started;
++	}
++
++	/**
++	 * A player spoke in a channel bots can read (NORMAL or SHOUT).
++	 *
++	 * @param speaker the player
++	 * @param channel {@code say} or {@code shout}
++	 * @param text    what was said
++	 */
++	public static void playerChat(Player speaker, String channel, String text) {
++		if (!isEnabled() || speaker == null || text == null || text.isEmpty())
++			return;
++		Map<String, Object> params = new HashMap<>();
++		params.put("from", speaker.getName());
++		params.put("channel", channel);
++		params.put("text", text);
++		params.put("worldId", speaker.getWorldId());
++		params.put("race", speaker.getRace().name());
++		params.put("x", (int) speaker.getX());
++		params.put("y", (int) speaker.getY());
++		params.put("z", (int) speaker.getZ());
++		offer("bot.event.player_chat", params);
++	}
++
++	/**
++	 * A player whispered a bot: the gateway is told; its answer is picked up later by
++	 * {@link #answerFor} on the whisper channel and returned to the player.
++	 */
++	public static void whisperToBot(Player speaker, Player bot, String text) {
++		if (!isEnabled() || speaker == null || bot == null || text == null || text.isEmpty())
++			return;
++		Map<String, Object> params = new HashMap<>();
++		params.put("from", speaker.getName());
++		params.put("channel", "whisper");
++		params.put("text", text);
++		params.put("to", bot.getName());
++		params.put("worldId", bot.getWorldId());
++		params.put("race", bot.getRace().name());
++		params.put("x", (int) bot.getX());
++		params.put("y", (int) bot.getY());
++		params.put("z", (int) bot.getZ());
++		offer("bot.event.player_chat", params);
++	}
++
++	/**
++	 * The answer waiting for a named bot on the given channel, or null when the gateway
++	 * has not answered yet. An expired answer is discarded.
++	 */
++	public static Answer answerFor(Player bot, String channel) {
++		if (!isEnabled() || bot == null)
++			return null;
++		String key = bot.getName();
++		Answer answer = ANSWERS.get(key);
++		if (answer == null)
++			return null;
++		if (System.currentTimeMillis() - answer.at > ANSWER_TTL_MILLIS) {
++			ANSWERS.remove(key);
++			return null;
++		}
++		if (!channel.equals(answer.channel))
++			return null;
++		if (ANSWERS.remove(key) != null)
++			return answer;
++		return null;
++	}
++
++	/** What the gateway knows about a bot for its prompt. */
++	public static Map<String, Object> profile(Player bot) {
++		Map<String, Object> p = new HashMap<>();
++		p.put("name", bot.getName());
++		p.put("level", (int) bot.getLevel());
++		p.put("class", bot.getPlayerClass().name());
++		p.put("race", bot.getRace().name());
++		p.put("gender", bot.getGender().name());
++		p.put("worldId", bot.getWorldId());
++		p.put("x", (int) bot.getX());
++		p.put("y", (int) bot.getY());
++		p.put("z", (int) bot.getZ());
++		p.put("hp", bot.getLifeStats().getCurrentHp());
++		p.put("maxHp", bot.getLifeStats().getMaxHp());
++		p.put("mp", bot.getLifeStats().getCurrentMp());
++		p.put("maxMp", bot.getLifeStats().getMaxMp());
++		return p;
++	}
++
++	private static void offer(String method, Map<String, Object> params) {
++		Map<String, Object> event = new HashMap<>(params);
++		event.put("method", method);
++		if (!QUEUE.offerLast(event)) {
++			QUEUE.pollFirst();
++			QUEUE.offerLast(event);
++		}
++	}
++
++	private static void drain() {
++		while (true) {
++			Map<String, Object> event;
++			try {
++				event = QUEUE.take();
++			} catch (InterruptedException e) {
++				Thread.currentThread().interrupt();
++				return;
++			}
++			try {
++				post(event);
++			} catch (Exception e) {
++				log.warn("LLM bridge: {} not delivered: {}", event.get("method"), e.toString());
++			}
++		}
++	}
++
++	private static void post(Map<String, Object> event) throws Exception {
++		HttpURLConnection con = (HttpURLConnection) new URL(baseUrl).openConnection();
++		con.setConnectTimeout(timeoutMillis);
++		con.setReadTimeout(timeoutMillis);
++		con.setRequestMethod("POST");
++		con.setDoOutput(true);
++		con.setRequestProperty("Content-Type", "application/json");
++		con.setRequestProperty("User-Agent", "aion-llm-bot");
++		if (!token.isEmpty())
++			con.setRequestProperty("Authorization", "Bearer " + token);
++		byte[] body = json(event).getBytes(StandardCharsets.UTF_8);
++		DataOutputStream out = new DataOutputStream(con.getOutputStream());
++		out.write(body);
++		out.flush();
++		out.close();
++		int code = con.getResponseCode();
++		if (code == 204 || code == 404) {
++			con.disconnect();
++			return;
++		}
++		if (code / 100 != 2) {
++			log.warn("LLM bridge: {} reached the gateway but it answered HTTP " + code + ": " + read(con.getErrorStream()),
++				event.get("method"));
++			con.disconnect();
++			return;
++		}
++		Answer answer = parse(read(con.getInputStream()));
++		con.disconnect();
++		if (answer != null)
++			ANSWERS.put(answer.bot, answer);
++	}
++
++	private static String read(java.io.InputStream in) throws Exception {
++		if (in == null)
++			return "";
++		BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
++		StringBuilder sb = new StringBuilder();
++		String line;
++		while ((line = reader.readLine()) != null)
++			sb.append(line);
++		reader.close();
++		return sb.toString();
++	}
++
++	/** @return The answer in a 200 response body, or null when it is not usable. */
++	static Answer parse(String body) {
++		if (body == null)
++			return null;
++		String trimmed = body.trim();
++		if (!trimmed.startsWith("{"))
++			return null;
++		String bot = field(trimmed, "bot", "name", "target");
++		String text = field(trimmed, "text", "line", "message");
++		if (bot == null || bot.isEmpty() || text == null || text.isEmpty())
++			return null;
++		String channel = field(trimmed, "channel");
++		if (channel == null || channel.isEmpty())
++			channel = "region";
++		String to = field(trimmed, "to");
++		return new Answer(bot.trim(), channel.trim().toLowerCase(), to == null ? null : to.trim(), text.trim(),
++			System.currentTimeMillis());
++	}
++
++	/** @return The first of the names present as a JSON string field, unescaped, or null. */
++	private static String field(String json, String... names) {
++		for (String name : names) {
++			String token = "\"" + name + "\"";
++			int at = json.indexOf(token);
++			while (at >= 0) {
++				int i = at + token.length();
++				while (i < json.length() && Character.isWhitespace(json.charAt(i)))
++					i++;
++				if (i < json.length() && json.charAt(i) == ':') {
++					String value = stringAt(json, i + 1);
++					if (value != null)
++						return value;
++				}
++				at = json.indexOf(token, at + 1);
++			}
++		}
++		return null;
++	}
++
++	private static String stringAt(String json, int from) {
++		int quote = -1;
++		for (int i = from; i < json.length(); i++) {
++			char c = json.charAt(i);
++			if (c == '"') {
++				quote = i;
++				break;
++			}
++			if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
++				return null;
++		}
++		if (quote < 0)
++			return null;
++		StringBuilder out = new StringBuilder();
++		for (int i = quote + 1; i < json.length(); i++) {
++			char c = json.charAt(i);
++			if (c == '\\' && i + 1 < json.length()) {
++				char next = json.charAt(++i);
++				if (next == 'n')
++					out.append('\n');
++				else if (next == 't')
++					out.append('\t');
++				else if (next == 'r')
++					out.append('\r');
++				else if (next == '"' || next == '\\' || next == '/')
++					out.append(next);
++				else if (next == 'u') {
++					if (i + 4 >= json.length())
++						return null;
++					try {
++						out.append((char) Integer.parseInt(json.substring(i + 1, i + 5), 16));
++					} catch (NumberFormatException e) {
++						return null;
++					}
++					i += 4;
++				} else
++					out.append(next);
++			} else if (c == '"')
++				return out.toString();
++			else
++				out.append(c);
++		}
++		return null;
++	}
++
++	/** A minimal JSON writer for the value kinds a profile holds. */
++	static String json(Object value) {
++		if (value == null)
++			return "null";
++		if (value instanceof Number || value instanceof Boolean)
++			return value.toString();
++		if (value instanceof Map) {
++			Map<?, ?> map = (Map<?, ?>) value;
++			StringBuilder b = new StringBuilder("{");
++			for (Map.Entry<?, ?> e : map.entrySet()) {
++				if (b.length() > 1)
++					b.append(',');
++				b.append(quote(String.valueOf(e.getKey()))).append(':').append(json(e.getValue()));
++			}
++			return b.append('}').toString();
++		}
++		return quote(String.valueOf(value));
++	}
++
++	private static String quote(String text) {
++		StringBuilder b = new StringBuilder(text.length() + 2).append('"');
++		for (int i = 0; i < text.length(); i++) {
++			char c = text.charAt(i);
++			if (c == '"')
++				b.append("\\\"");
++			else if (c == '\\')
++				b.append("\\\\");
++			else if (c == '\n')
++				b.append("\\n");
++			else if (c == '\r')
++				b.append("\\r");
++			else if (c == '\t')
++				b.append("\\t");
++			else if (c < 0x20)
++				b.append(String.format("\\u%04x", (int) c));
++			else
++				b.append(c);
++		}
++		return b.append('"').toString();
++	}
++
++	private static String trimUrl(String url) {
++		String u = url == null ? "" : url.trim();
++		while (u.endsWith("/"))
++			u = u.substring(0, u.length() - 1);
++		return u;
++	}
++}

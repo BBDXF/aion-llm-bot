@@ -74,6 +74,55 @@ jobs:
           path: dist
           retention-days: 1
 
+  73:
+    name: Aion 7.3 plugin (chat bridge + battle AI, Ant + JDK 8)
+    runs-on: ubuntu-latest
+    env:
+      A73_UPSTREAM: https://gitee.com/joseph021/AION-99MaxAE-7.x.git
+      A73_UPSTREAM_REF: abbadfea27c49c539fe5b8fa26ef61b5bcfecfcb
+      A73_PATCH: server/patch/aion-73-llm-bot.patch
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check out the 99MaxAE 7.3 base
+        uses: actions/checkout@v5
+        with:
+          repository: joseph021/AION-99MaxAE-7.x
+          ref: ${{ env.A73_UPSTREAM_REF }}
+          path: aion73
+
+      - name: Apply the 7.3 LLM bot patch
+        run: |
+          cd aion73
+          git apply --verbose "$GITHUB_WORKSPACE/$A73_PATCH"
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v5
+        with:
+          java-version: '8'
+          distribution: temurin
+          cache: none
+
+      - name: Build the game server (Ant + bundled Ant)
+        run: |
+          cd aion73
+          java -version
+          sh AL-Tools/Ant/bin/ant -f AL-Game/build.xml dist
+
+      - name: Verify the plugin classes landed in the built jar
+        run: |
+          # ant dist writes the assembly to $GITHUB_WORKSPACE/Server (build.dist = ../../Server)
+          cd "$GITHUB_WORKSPACE"
+          unzip -l Server/AL-Game/libs/99MaxAE-Game-7.3.jar | grep -E 'playerbot/(battle|social)/Bot' || {
+            echo "plugin classes missing from jar"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aion73-dist
+          path: Server/AL-Game
+          retention-days: 1
+
+
   go:
     name: Gateway (vet, tests)
     runs-on: ubuntu-latest

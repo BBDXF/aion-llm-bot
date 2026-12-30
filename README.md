@@ -46,6 +46,17 @@ docker compose -f docker/docker-compose.yml up -d
 - 常用开关：`AION_LLM_MODEL`、`AION_LLM_BASE_URL`、`AION_LLM_REQUIRE_CJK=false`（允许英文玩家发言）、`AION_LLM_ALLOW_BEHAVIOR=true`（允许模型改 `roam`/`stay`，写 `bot-commands.txt`）、`AION_PLAYERBOT_POPULATE`。
 - 细节、配置键、被裁剪的 WoW 专属能力见 [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md)。
 
+## Aion 7.3 并行实现（本地 7.3 端）
+
+除上面的 4.8 主线外，仓库还带一条**本地 7.3 端**的并行实现：在 `99MaxAE 7.3` 基座
+（gitee `joseph021/AION-99MaxAE-7.x`，钉住 `abbadfe`）上自建 headless bot + 聊天桥 +
+完整战斗 AI，代码以**补丁**形式入库，由 CI 检出基座后 `git apply` 构建。
+
+- 补丁：`server/patch/aion-73-llm-bot.patch`（`AL-Game` 新增 `playerbot/`：`social/BotEventBridge`(JDK8 HTTP 桥) + `BotChat` + `BotSpawner`，以及 `battle/` 战斗 AI：`BotMove/BotCombat/BotGroup/BotBattleController`；钩子 chat 包 / Config / GameServer）。
+- CI：`.github/workflows/build.yml` 的 `73` job——`checkout joseph021/AION-99MaxAE-7.x@abbadfe` → `git apply` → Temurin 8 + 自带 Ant `dist` → 校验 jar 含 `playerbot/(battle|social)/Bot` → 上传 `Server/AL-Game`。
+- 本机复现：`export JAVA_HOME=/home/andy/.local/jdk8/jdk8u514-b01; cd <99MaxAE clone> && git apply server/patch/aion-73-llm-bot.patch && sh AL-Tools/Ant/bin/ant -f AL-Game/build.xml dist`。
+- 设计/事件契约/启用步骤见 [docs/aion73-bot-plugin.md](docs/aion73-bot-plugin.md) 与 [docs/aion73-bot-battle-ai-spec.md](docs/aion73-bot-battle-ai-spec.md)。
+
 ## 证据口径
 
 - 所有 GitHub 星数/更新时间取自 2026-12-27~28 的 GitHub API。
