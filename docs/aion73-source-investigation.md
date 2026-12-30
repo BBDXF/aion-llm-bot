@@ -85,13 +85,30 @@ GitHub 全索引（gh_grep）、gitee、gitcode、CSDN、cnblogs、藏宝湾、R
 |---|---|
 | Docker 守护进程 | ❌ 无；但 **podman rootless 可用**（newuidmap/subuid 齐备） |
 | Go 1.27.5 | ✅ 网关本地构建 + 全部单测通过 |
-| JDK | ❌ 未装（基座要 Java 8；仓库 4.8 要 JDK 25） |
-| Maven | ❌ 未装 |
+| JDK | ✅ 已装 Adoptium Temurin 8（`/home/andy/.local/jdk8`），基座构建可用 |
+| Ant | ✅ 基座自带 `AL-Tools/Ant`（1.9.14），无需单独装 |
+| Maven | ❌ 基座是 **Ant 构建**（`build.xml`，非 Maven）；仓库 4.8 才需要 Maven |
 
-## 4. 下一步建议（按可行度排序）
+## 4. 编译基座验证结果（2026-12-30 实测通过）
 
-1. **编译基座验证**：装 JDK 8 + Maven，`mvn package` 99MaxAE 7.3，确认能跑、聊天类在 → 证明"7.3 端+网关"可编译。**低成本，建议先做。**
-2. **补丁改写**：把仓库 4.8 补丁比对着改写成面向 99MaxAE 基座的 7.3 版（挂同名 4 个聊天类）。
+在 `/tmp/opencode/aion99`（99MaxAE 7.3 基座）用 Temurin 8 + 自带 Ant 构建：
+
+| 模块 | 结果 | 产物 |
+|---|---|---|
+| `AL-Game`（GS） | ✅ **BUILD SUCCESSFUL**（2679 源文件，10s） | `/tmp/opencode/Server/AL-Game/libs/99MaxAE-Game-7.3.jar` |
+| `AL-Login`（LS） | ✅ BUILD SUCCESSFUL | `/tmp/opencode/Server/AL-Login/...` |
+| `AL-Chat`（CS） | ✅ BUILD SUCCESSFUL | `/tmp/opencode/Server/AL-Chat/...` |
+
+- 构建命令：`export JAVA_HOME=/home/andy/.local/jdk8/jdk8u514-b01; sh AL-Tools/Ant/bin/ant -f AL-Game/build.xml dist`（Login/Chat 同理）。
+- **聊天钩子类已确认在产物 jar 内**：`CM_CHAT_MESSAGE_PUBLIC`、`CM_CHAT_MESSAGE_WHISPER`、`SM_MESSAGE`、`PlayerChatService` 全部编译进 `99MaxAE-Game-7.3.jar`。
+- 内置 jar 版本标签：Game 7.3、Login/Chat 5.8（99MaxAE 内部 5.8/7.3 混编，`gameserver.version=7.2.0.0`）。
+
+> **结论**：99MaxAE 7.3 基座在本机可完整编译，聊天事件钩子齐全 → **"7.3 端 + 网关"的可编译补丁目标成立**。
+
+## 5. 下一步（按可行度排序）
+
+1. ✅ **编译基座验证**（已完成，见上）。
+2. **补丁改写**：把仓库 4.8 补丁比对着改写成面向 99MaxAE 基座的 7.3 版——挂同名 4 个聊天类 + 一个出站事件桥（往 `http://<host>:8790/aion/events` POST）。可在 `/tmp/opencode/aion99` 上直接迭代编译测试。
 3. **反编译 jar**（Windows 侧）：确认 `GG_Robot` 说话路径 + `ServerSocket` 端口，为接 bot 决策做准备。
 
 ## 参考
