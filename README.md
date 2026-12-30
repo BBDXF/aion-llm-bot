@@ -25,6 +25,7 @@ Aion 4.8 的 PlayerBot 生态已经**成熟到可以复刻 Wow 效果**：存在
 | [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md) | 已落地实现：Java 补丁 / 网关 Aion 接入 / 容器 / CI、验证证据与已知限制 |
 | [docs/aion73-source-investigation.md](docs/aion73-source-investigation.md) | 本地 Aion 7.3 端溯源：身份核验 / GG_Robot 内置 bot / 源码检索结论（基座=99MaxAE 7.3） / 接入路径 |
 | [docs/aion73-bot-plugin.md](docs/aion73-bot-plugin.md) | 99MaxAE 7.3 基座上的 LLM 聊天桥 bot 插件实现：文件清单 / 事件契约 / 启用步骤 / 验证状态 |
+| [docs/aion73-bot-battle-ai-spec.md](docs/aion73-bot-battle-ai-spec.md) | bot 完整战斗 AI 实现规格：跟随 / 组队 / 寻敌 / 技能 / 喝药 + 基座已核验 API |
 | [wow/wow-llm-ac-bot-thinking.md](wow/wow-llm-ac-bot-thinking.md) | WoW 项目原始目标原文（`thinking.md`） |
 | [wow/wow-llm-ac-bot-research-summary.md](wow/wow-llm-ac-bot-research-summary.md) | WoW 方案完整设计（阶段 0–5、MCP、桥接模块） |
 
