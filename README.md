@@ -38,6 +38,7 @@ docker compose -f docker/docker-compose.yml up -d
 ```
 
 - 容器：MySQL 8 + 一个 `aion` 容器，内含 chat(10241) → login(2106) → LLM 网关(:8790，仪表盘 8789) → game(7777)；bot 网页 7790。
+- 版本：服务端是 `FayneDre/aion-server-playerbots@main`（Aion 4.8，JDK 25，写文档时 `2b509de`）；**客户端用 Aion 4.8 NA + Beyond Aion 的 `version.dll`**（放 `bin32`/`bin64`），详见实现文档“版本搭配”。
 - 游戏服打开 `gameserver.playerbot.llm.enable`，事件 POST 到 `http://gateway:8790/aion/events`；网关不可用时 bot 退回词库原句。
 - 常用开关：`AION_LLM_MODEL`、`AION_LLM_BASE_URL`、`AION_LLM_REQUIRE_CJK=false`（允许英文玩家发言）、`AION_LLM_ALLOW_BEHAVIOR=true`（允许模型改 `roam`/`stay`，写 `bot-commands.txt`）、`AION_PLAYERBOT_POPULATE`。
 - 细节、配置键、被裁剪的 WoW 专属能力见 [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md)。

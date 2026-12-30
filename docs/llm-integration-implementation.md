@@ -81,6 +81,20 @@
 - 启动时**不加载配置文件**则 `storePath` 为空：仪表盘上的热修改只作用于当前进程，不会写出一份没人读的 `config.yaml`（容器即此模式）。
 - 清理：删除 `internal/gameparams`（WoW 一键镜像的 `gameparams.env` 接口及其仪表盘 UI）；WebUI/MCP 的 `serverInfo` 名称改为 `aion-llm-bot`。
 
+## 2.5 版本搭配（客户端 / 服务端 / 运行环境）
+
+| 层 | 需要什么 | 从哪里来 | 目前镜像里的值 |
+|---|---|---|---|
+| 游戏客户端（玩家电脑） | **Aion 4.8 NA** 客户端 + Beyond Aion 的 `version.dll`（放客户端 `bin32`、`bin64`） | 上游 `FayneDre/aion-server-playerbots` README（Internet Archive 的 `Aion 4.8 NA.7z`、`beyond-aion/aion-version-dll` 最新 release）；**不在本仓库/镜像里** | 无（只暴露 7777 游戏端口、2106 登录端口；`REALM_ADDRESS` 必须是客户端可访问的宿主机 IP） |
+| 服务端基座 | `FayneDre/aion-server-playerbots` 的 `main` 分支（Aion 4.8 emulator，`4.8-SNAPSHOT`，含 playerbot 模块） | CI 每次构建 `actions/checkout` 该仓库 `main`，再 `git apply server/patch/aion-llm-bridge.patch` | 构建时 `main` 的 HEAD（写文档时 `2b509de`，2026-11-18）；**未钉到 tag/commit**，上游推进后补丁可能要重基 |
+| Java | JDK 25（上游 `pom.xml` `maven.compiler.release=25`） | CI `setup-java@v5` temurin 25；镜像运行阶段 `eclipse-temurin:25-jdk` | Temurin 25 |
+| 数据库 | MySQL 8（表结构由三份 `sql/aion_{gs,ls,cs}.sql` 建） | `docker/docker-compose.yml` 的 `mysql:8`；镜像本身不含 MySQL | MySQL 8 |
+| 网关 | Go 1.25（`gateway/go.mod`） | `docker/Dockerfile` 构建阶段 `golang:1.25` | 静态编译进镜像 |
+
+自建（不使用镜像）时同样要求：JDK 25 + Maven，`mvn package` 产出 `game-server` / `login-server` / `chat-server` 三个 zip，按各自 `sql/*.sql` 初始化数据库，本地覆盖配置写 `config/mygs.properties`、`myls.properties`、`mycs.properties`（与本仓库 `docker/entrypoint.sh` 的写法一致）。
+
+> 注意：4.8 客户端版本绑定的是上游服务端代码的协议实现；如果上游 `main` 后来升级了协议版本，要同步换客户端，不能只更新镜像。`version.dll` 必须匹配客户端主版本（4.8）。
+
 ## 3. 容器（`docker/`）
 
 单容器 `ghcr.io/bbdxf/aion-llm-bot:edge`：
