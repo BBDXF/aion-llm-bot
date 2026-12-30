@@ -41,3 +41,14 @@ headless bot 能**跟随玩家、进玩家队伍、寻敌普攻、按职业放�
 - 全部用 tab 缩进，文件头带 Aion-Lightning GPL 头注释。
 - 编译验证：`export JAVA_HOME=/home/andy/.local/jdk8/jdk8u514-b01; export PATH="$JAVA_HOME/bin:$PATH";
   cd /tmp/opencode/aion99 && sh AL-Tools/Ant/bin/ant -f AL-Game/build.xml compile` 必须 BUILD SUCCESSFUL。
+
+## 附：GitHub 现成 Aion bot 战斗 AI 检索结论（2026-12-30）
+
+| 项目 | 战斗 AI | 目标 API | 可否直接复用 |
+|---|---|---|---|
+| **FayneDre/aion-server-playerbots**（本仓库 4.8 上游目标） | ✅ 完整：`combat/BotTargetSelector.java`（寻敌规则）、`BotAttackManager.java`（普攻+武器态）、`BotSkillManager.java`（84KB 每职业技能 playbook）、`BotPotionManager.java`（喝药）、`ai/PlayerBotAI.java`（97KB 核心）、`BotMoveController.java`（跟随） | 4.8 / Beyond Aion / **JDK 25** | **不能直接**：`attackTarget` 是 4 参（非 3）、`forEachNpc`→`doOnAllNpcs`、`PositionUtil`→`MathUtil`、无 `Player.isBot()`。但**结构是最佳蓝本**，正对应本插件的 BotCombat/BotMove/BotBattleController 拆分 |
+| AngelShade/Aion-Aetherfall-4.8-Repack | 有（Playerbots 移植） | 4.8 | **不能**：git 树只有 docs/截图，源码以 37GB repack 二进制分发 |
+| RaGEZONE 4.3 "Bot Engine" / 5.8 C# PTS Bot | 有（6 人小队 AI / 每职业 Lua） | 4.3 / 5.8 或外部客户端 | **不能**：旧 API 或外部 client 版，未入 git |
+
+**结论**：公开 Aion 战斗 bot 全部是 4.8/4.3/5.8-API 服务端 fork 或外部客户端，**没有 7.x Aion-Lightning 的现成类**。最值得**参考设计**（非复制）的是 FayneDre 的
+`BotTargetSelector`/`BotAttackManager`/`BotPotionManager`/`BotSkillManager`——把其中的寻敌规则、武器态、喝药匹配、技能 playbook **按 7.x API 重实现**进现有 `BotBattleController` tick，是本插件最务实的前进路径。
