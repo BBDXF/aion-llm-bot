@@ -73,3 +73,32 @@ cd gateway && go build ./...
 - 网关侧可加"预置 bot 发言/位置"的调度，让 bot 更接近闭源伴侣机器人的观感。
 - 若想用本地 jar 的 `GG_Robot` 控制面（`:8801` spawn/despawn），可在网关加一个 runner
   发 `on-<accountId>-<robotId>` / `off-<robotId>` 命令，但发言面仍需 jar 注入（不建议）。
+
+## 7. Docker 镜像（`ghcr.io/bbdxf/aion-llm-bot:edge-aion73`）
+
+7.3 线现在也有自己的容器镜像，和 4.8 主线分开打标签，互不覆盖：
+
+- **文件**：`docker/Dockerfile.aion73`（JDK 8 运行时 `eclipse-temurin:8-jre` + 网关构建段）、
+  `docker/entrypoint.aion73.sh`、`docker/docker-compose.aion73.yml`。
+- **构建**：CI 的 `build73` 用 Ant 产 `Server/AL-Game`、`Server/AL-Login`、`Server/AL-Chat`
+  （`aion73-dist` artifact），`image73` 下载后 `docker build -f docker/Dockerfile.aion73
+  --build-arg AION73_DIST=dist73`，推送 `:edge-aion73` 和 `:aion73-<sha>`。
+- **目录**：镜像里是 `/opt/aion/AL-{Game,Login,Chat}`（各含 `libs/`、`config/`、`data/`、
+  `sql/`），网关在 `/opt/gateway/gateway`。
+- **入口脚本**做的事：
+  1. 写 `AL-*/config/my{gs,ls,cs}.properties` 覆盖项（`mygs.properties` 是 7.3 基座自带的
+     覆盖入口）：DB（`al_server_gs` / `al_server_ls`，库名沿用基座默认）、GS↔LS/CS 地址与
+     密码、`gameserver.country.code=5`、`gameserver.lang=en`，以及插件键
+     `gameserver.playerbot.llm.enable/url/token/timeout_ms`、`gameserver.playerbot.ai.enable`。
+  2. 改写 `AL-Game/config/network/ipconfig.xml` 的 `default` 为 `REALM_ADDRESS`（基座用
+     IPConfig 默认地址向客户端和 LS/CS 通告可达地址）。
+  3. 等 MySQL，首次启动建库并导入 `AL-Game/sql/al_server_gs.sql`、`AL-Login/sql/al_server_ls.sql`，
+     在 `al_server_ls.gameservers` 里写入 `(id=GS_ID, mask='*', password=GS_PASSWORD)`。
+  4. 依次起 AL-Chat（10241 / 9021）、AL-Login（2106 / 9014）、Go 网关（`:8790`，仪表盘 `8789`）、
+     AL-Game（7777）；任一进程退出即停容器，三份 `log/console.log` tail 到 stdout。
+- **与 4.8 的差异**：4.8 的 `gameserver.network.client.connect_address` 在 7.3 基座不存在（7.3 用
+  `gameserver.network.client.host` 绑定）；7.3 没有 playerbot addon 页面（7790）和 `/bot`
+  指令池，bot 是插件 `BotSpawner.spawn(...)` 建的无 socket 玩家；7.3 无 chat-server SQL
+  （CS 不连库，故不建 `aion_cs`）。
+- **验证状态（2026-12-31）**：CI 构建 `image73` 成功并推送 `:edge-aion73`；**未在真实 7.3 客户端
+  上跑过端到端**（本机无 7.3 客户端），镜像启动、DB 导入、网关应答只有静态检查与 CI 构建证据。

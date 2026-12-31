@@ -1,0 +1,75 @@
+# aion-llm-bot (Aion 7.3 line): one container that runs the 99MaxAE 7.3
+# server (AL-Chat + AL-Login + AL-Game from gitee joseph021/AION-99MaxAE-7.x
+# with the 7.3 LLM bot patch applied) next to the Go LLM gateway.
+#
+# Build context is this repository's root:
+#   docker build -f docker/Dockerfile.aion73 -t ghcr.io/bbdxf/aion-llm-bot:edge-aion73 \
+#     --build-arg AION73_DIST=/path/to/Server .
+#
+# AION73_DIST must hold the three Ant `dist` outputs of the 99MaxAE build:
+#   AL-Game/  AL-Login/  AL-Chat/   (config/, libs/, data/, sql/, start scripts)
+# CI builds them in the `build73` job and passes that directory.
+
+FROM golang:1.25 AS gateway
+
+WORKDIR /src/gateway
+COPY gateway/go.mod gateway/go.sum ./
+RUN go mod download
+COPY gateway/ ./
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/gateway ./cmd/gateway
+
+# The 99MaxAE servers are Java 8 (Ant + JDK 8); this stage only arranges
+# what CI hands over.
+FROM eclipse-temurin:8-jre AS a73
+
+ARG AION73_DIST
+COPY ${AION73_DIST}/ /opt/aion/
+# The stock start scripts are Windows-oriented; the entrypoint starts the
+# classes directly. Drop the bundled 1.7 JRE / Ant tooling if present.
+RUN rm -rf /opt/aion/AL-Tools \
+    && mkdir -p /opt/aion/AL-Game/log /opt/aion/AL-Login/log /opt/aion/AL-Chat/log
+
+FROM eclipse-temurin:8-jre
+
+# Runtime tools the entrypoint needs: wait for MySQL, client for the schema.
+# (eclipse-temurin:8-jre is Ubuntu 20.04/22.04; mariadb-client provides the
+# mysql/mysqladmin binaries that talk the MySQL 5.1 driver's protocol.)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends mariadb-client netcat-openbsd \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=gateway /out/gateway /opt/gateway/gateway
+COPY --from=a73 /opt/aion /opt/aion
+COPY docker/entrypoint.aion73.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+ENV \
+    # advertised to the Aion 7.3 client: its own IP or hostname
+    REALM_ADDRESS=127.0.0.1 \
+    # database (a "mysql" service in docker-compose, or an external host)
+    AION_DB_HOST=mysql \
+    AION_DB_PORT=3306 \
+    AION_DB_USER=aion \
+    AION_DB_PASSWORD=aion \
+    # shared secrets: game<->login, game<->chat
+    AION_GS_PASSWORD=aion-gs \
+    AION_CS_PASSWORD=aion-cs \
+    # where the game server posts its events and the gateway listens
+    AION_LLM_URL=http://127.0.0.1:8790/aion/events \
+    AION_LLM_LISTEN=:8790 \
+    # LLM gateway settings (same names as the 4.8 image)
+    AION_LLM_BASE_URL=https://api.openai.com/v1 \
+    AION_LLM_MODEL=gpt-4o-mini \
+    AION_LLM_WEBUI_PASSWORD=aionllm \
+    # 7.3 plugin switches
+    AION_PLAYERBOT_LLM_ENABLE=true \
+    AION_PLAYERBOT_AI_ENABLE=false \
+    # game server JVM heap
+    AION_GAME_JAVA_OPTS="-Xms512m -Xmx2048m" \
+    # run the SQL init (al_server_gs.sql, al_server_ls.sql) on start
+    AION_DB_INIT=1
+
+WORKDIR /opt/aion
+EXPOSE 7777 2106 10241 9014 9021 8789 8790
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
