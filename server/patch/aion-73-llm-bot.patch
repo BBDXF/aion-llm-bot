@@ -212,10 +212,10 @@ index 857e80a..71645ff 100644
  	}
 diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java b/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java
 new file mode 100644
-index 0000000..724ce2a
+index 0000000..6ac8f63
 --- /dev/null
 +++ b/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,183 @@
 +/*
 + * aion-llm-bot: spawn and despawn the headless "bot" players that the LLM gateway
 + * drives through chat.
@@ -337,17 +337,20 @@ index 0000000..724ce2a
 +		World.getInstance().spawn(bot);
 +		BOTS.put(key, bot);
 +		BotBattleController.start(bot);
-+		log.info("BotSpawner: spawned headless bot {} (lvl {}) in world {}", name,
-+			Integer.valueOf(level), Integer.valueOf(pos.getMapId()));
++		log.info("BotSpawner: spawned headless bot {} (lvl {}) in world " + pos.getMapId(), name,
++			Integer.valueOf(level));
 +		return bot;
 +	}
 +
 +	/**
 +	 * Spawn the bots listed in {@link PlayerBotConfig#BOT_LIST} (comma-separated
 +	 * {@code name:race:classId:level[:worldId]}). One bad entry is logged and
-+	 * skipped; the rest still spawn. No-op when the list is empty.
++	 * skipped; the rest still spawn. No-op when the list is empty or the LLM
++	 * bridge is off.
 +	 */
 +	public static void spawnPredefined() {
++		if (!isEnabled())
++			return;
 +		String list = PlayerBotConfig.BOT_LIST;
 +		if (list == null || list.trim().isEmpty())
 +			return;
@@ -367,7 +370,7 @@ index 0000000..724ce2a
 +				int level = Integer.parseInt(f[3].trim());
 +				int worldId = f.length > 4 ? Integer.parseInt(f[4].trim()) : 0;
 +				if (spawn(name, race, classId, level, worldId) == null)
-+					log.warn("BotSpawner: bot {} not spawned (LLM bridge off?)", name);
++					log.warn("BotSpawner: bot {} not spawned", name);
 +			}
 +			catch (RuntimeException ex) {
 +				log.warn("BotSpawner: bad bot entry \"{}\" ({})", e, ex.toString());
