@@ -8,7 +8,7 @@
 | 服务端代码 | CI 检出上游后 `git apply server/patch/aion-llm-bridge.patch` | CI 检出基座后 `git apply server/patch/aion-73-llm-bot.patch`（headless bot + 聊天桥 + 战斗 AI） |
 | 运行环境 | JDK 25（Temurin）+ Maven | JDK 8（Temurin）+ Ant |
 | 客户端 | Aion 4.8 NA + Beyond Aion `version.dll` | Aion 7.3 国服客户端（99Max 登录补丁） |
-| 镜像 | `ghcr.io/bbdxf/aion-llm-bot:edge`（**已可用**） | 暂无（只产 artifact `aion73-dist`） |
+| 镜像 | `ghcr.io/bbdxf/aion-llm-bot:edge`（**已可用**） | `ghcr.io/bbdxf/aion-llm-bot:edge-aion73`（**已可用**） |
 | bot 能力 | 上游 bot 词库 + LLM 改写；`//bot` 指令池 | 自建 bot：只接 LLM 聊天与基础战斗 AI |
 | 事件 | 玩家聊天（say/shout/whisper）+ bot 词库句改写 | 玩家聊天（say/shout/whisper）→ 网关 → bot 回复 |
 
@@ -30,7 +30,13 @@ docker compose -f docker/docker-compose.yml up -d
 
 ## 7.3 线（独立分支）
 
-文档与补丁都在 `feat/aion73-source-local-path`：`docs/aion73-bot-plugin.md`、`docs/aion73-bot-battle-ai-spec.md`、`docs/aion73-source-investigation.md`。不并入本分支。
+文档、补丁、镜像与 compose 都在 `feat/aion73-source-local-path`：`docs/aion73-bot-plugin.md`、`docs/aion73-bot-battle-ai-spec.md`、`docs/aion73-source-investigation.md`、`docker/Dockerfile.aion73`、`docker/docker-compose.aion73.yml`。不并入本分支。
+
+```bash
+export AION_LLM_API_KEY=sk-...
+export REALM_ADDRESS=192.168.1.10       # Aion 7.3 客户端要连的宿主机 IP
+docker compose -f docker/docker-compose.aion73.yml up -d   # 需在 7.3 分支上
+```
 
 ## 文档
 
