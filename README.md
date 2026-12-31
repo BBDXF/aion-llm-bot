@@ -53,7 +53,7 @@ docker compose -f docker/docker-compose.yml up -d
 完整战斗 AI，代码以**补丁**形式入库，由 CI 检出基座后 `git apply` 构建。
 
 - 补丁：`server/patch/aion-73-llm-bot.patch`（`AL-Game` 新增 `playerbot/`：`social/BotEventBridge`(JDK8 HTTP 桥) + `BotChat` + `BotSpawner`，以及 `battle/` 战斗 AI：`BotMove/BotCombat/BotGroup/BotBattleController`；钩子 chat 包 / Config / GameServer）。
-- CI：`.github/workflows/build.yml` 的 `73` job——`checkout joseph021/AION-99MaxAE-7.x@abbadfe` → `git apply` → Temurin 8 + 自带 Ant `dist` → 校验 jar 含 `playerbot/(battle|social)/Bot` → 上传 `Server/AL-Game`。
+- CI：`.github/workflows/build.yml` 的 `build73` job——匿名 `git clone` gitee `joseph021/AION-99MaxAE-7.x` 并钉到 `abbadfe`（`actions/checkout` 只认 GitHub 仓库，所以不用它）→ `git apply` → Temurin 8 + 自带 Ant `dist` → 校验 jar 含 `playerbot/(battle|social)/Bot` → 上传 `Server/AL-Game`。
 - 本机复现：`export JAVA_HOME=/home/andy/.local/jdk8/jdk8u514-b01; cd <99MaxAE clone> && git apply server/patch/aion-73-llm-bot.patch && sh AL-Tools/Ant/bin/ant -f AL-Game/build.xml dist`。
 - 设计/事件契约/启用步骤见 [docs/aion73-bot-plugin.md](docs/aion73-bot-plugin.md) 与 [docs/aion73-bot-battle-ai-spec.md](docs/aion73-bot-battle-ai-spec.md)。
 
