@@ -84,12 +84,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Check out the 99MaxAE 7.3 base
-        uses: actions/checkout@v5
-        with:
-          repository: joseph021/AION-99MaxAE-7.x
-          ref: ${{ env.A73_UPSTREAM_REF }}
-          path: aion73
+      - name: Check out the 99MaxAE 7.3 base (gitee, pinned commit)
+        run: |
+          # actions/checkout only knows GitHub repositories, and the 7.3 base
+          # lives on gitee; clone it anonymously and pin the commit.
+          git clone --filter=blob:none --no-checkout "$A73_UPSTREAM" aion73
+          git -C aion73 fetch --depth=1 origin "$A73_UPSTREAM_REF"
+          git -C aion73 checkout "$A73_UPSTREAM_REF"
 
       - name: Apply the 7.3 LLM bot patch
         run: |
