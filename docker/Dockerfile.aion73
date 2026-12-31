@@ -64,6 +64,7 @@ ENV \
     # 7.3 plugin switches
     AION_PLAYERBOT_LLM_ENABLE=true \
     AION_PLAYERBOT_AI_ENABLE=false \
+    AION_PLAYERBOT_BOTS=Alice:0:0:10,Brutus:1:1:10 \
     # game server JVM heap
     AION_GAME_JAVA_OPTS="-Xms512m -Xmx2048m" \
     # run the SQL init (al_server_gs.sql, al_server_ls.sql) on start

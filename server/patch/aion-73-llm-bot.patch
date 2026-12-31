@@ -1,9 +1,9 @@
 diff --git a/AL-Game/config/main/playerbot.properties b/AL-Game/config/main/playerbot.properties
 new file mode 100644
-index 0000000..c1d721e
+index 0000000..3e9db3a
 --- /dev/null
 +++ b/AL-Game/config/main/playerbot.properties
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,31 @@
 +# ------------------------------------------------------------------------------------#
 +# aion-llm-bot: optional LLM gateway bridge (see gateway/ in the aion-llm-bot repo).  #
 +# Off by default; when enabled the game server posts chat events to the gateway and  #
@@ -28,8 +28,15 @@ index 0000000..c1d721e
 +
 +# Master switch. Off by default; when on, every spawned bot gets a 1s combat tick.
 +gameserver.playerbot.ai.enable = false
++
++# ------------------------------------------------------------------------------------#
++# aion-llm-bot: bots spawned when the game server starts.                             #
++# Comma-separated name:race:classId:level[:worldId]; race 0=Elyos 1=Asmodian,         #
++# classId 0..17 (see PlayerClass), worldId empty = the faction's spawn map.          #
++# ------------------------------------------------------------------------------------#
++gameserver.playerbot.bots = Alice:0:0:10,Brutus:1:1:10
 diff --git a/AL-Game/src/com/aionemu/gameserver/GameServer.java b/AL-Game/src/com/aionemu/gameserver/GameServer.java
-index ad1721a..aac776c 100644
+index ad1721a..f1560fc 100644
 --- a/AL-Game/src/com/aionemu/gameserver/GameServer.java
 +++ b/AL-Game/src/com/aionemu/gameserver/GameServer.java
 @@ -126,6 +126,7 @@ import com.aionemu.gameserver.services.reward.RewardService;
@@ -40,13 +47,15 @@ index ad1721a..aac776c 100644
  import com.aionemu.gameserver.spawnengine.SpawnEngine;
  import com.aionemu.gameserver.spawnengine.TemporarySpawnEngine;
  import com.aionemu.gameserver.taskmanager.fromdb.TaskFromDBManager;
-@@ -439,6 +440,9 @@ public class GameServer {
+@@ -439,6 +440,11 @@ public class GameServer {
  		}
  
  		Util.printSection(" ### Misc ###");
 +
 +		// aion-llm-bot: start the LLM gateway bridge (no-op when disabled in config).
 +		com.aionemu.gameserver.playerbot.social.BotEventBridge.start();
++		// aion-llm-bot: spawn the bots listed in gameserver.playerbot.bots.
++		com.aionemu.gameserver.playerbot.BotSpawner.spawnPredefined();
  	}
  
  	/**
@@ -84,10 +93,10 @@ index 7962a51..e68f4bc 100644
  
 diff --git a/AL-Game/src/com/aionemu/gameserver/configs/main/PlayerBotConfig.java b/AL-Game/src/com/aionemu/gameserver/configs/main/PlayerBotConfig.java
 new file mode 100644
-index 0000000..979fc51
+index 0000000..814662e
 --- /dev/null
 +++ b/AL-Game/src/com/aionemu/gameserver/configs/main/PlayerBotConfig.java
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,72 @@
 +/*
 + * This file is part of Aion-Lightning <aion-lightning.org>.
 + *
@@ -149,6 +158,14 @@ index 0000000..979fc51
 +	@Property(key = "gameserver.playerbot.ai.enable", defaultValue = "false")
 +	public static boolean AI_ENABLE;
 +
++	/**
++	 * Bots to spawn when the game server finishes starting: comma-separated
++	 * {@code name:race:classId:level[:worldId]} entries (e.g.
++	 * {@code Alice:0:0:10,Brutus:1:1:10:220010000}). Empty = no bots.
++	 */
++	@Property(key = "gameserver.playerbot.bots", defaultValue = "")
++	public static String BOT_LIST;
++
 +	private PlayerBotConfig() {
 +	}
 +}
@@ -195,10 +212,10 @@ index 857e80a..71645ff 100644
  	}
 diff --git a/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java b/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java
 new file mode 100644
-index 0000000..4940fa2
+index 0000000..724ce2a
 --- /dev/null
 +++ b/AL-Game/src/com/aionemu/gameserver/playerbot/BotSpawner.java
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,180 @@
 +/*
 + * aion-llm-bot: spawn and despawn the headless "bot" players that the LLM gateway
 + * drives through chat.
@@ -299,17 +316,63 @@ index 0000000..4940fa2
 +			log.warn("BotSpawner: failed to build player {}", name);
 +			return null;
 +		}
-+		// Headless: place it at the faction's default spawn map and point.
++		// Headless: place it at the faction's default spawn point, on worldId
++		// when one was given and the map exists.
 +		com.aionemu.gameserver.dataholders.PlayerInitialData.LocationData ld =
 +			DataManager.PLAYER_INITIAL_DATA.getSpawnLocation(bot.getRace());
-+		WorldPosition pos = World.getInstance().createPosition(ld.getMapId(), ld.getX(), ld.getY(), ld.getZ(), (byte) 0, 0);
++		int mapId = ld.getMapId();
++		if (worldId > 0) {
++			try {
++				if (World.getInstance().getWorldMap(worldId) != null)
++					mapId = worldId;
++			}
++			catch (RuntimeException ex) {
++				// getWorldMap throws when the map does not exist
++			}
++			if (mapId != worldId)
++				log.warn("BotSpawner: unknown world {}, using the spawn map {}", Integer.valueOf(worldId), Integer.valueOf(mapId));
++		}
++		WorldPosition pos = World.getInstance().createPosition(mapId, ld.getX(), ld.getY(), ld.getZ(), (byte) 0, 0);
 +		bot.setPosition(pos);
 +		World.getInstance().spawn(bot);
 +		BOTS.put(key, bot);
 +		BotBattleController.start(bot);
-+		log.info("BotSpawner: spawned headless bot {} (lvl {}) in world " + pos.getMapId(), name,
-+			Integer.valueOf(level));
++		log.info("BotSpawner: spawned headless bot {} (lvl {}) in world {}", name,
++			Integer.valueOf(level), Integer.valueOf(pos.getMapId()));
 +		return bot;
++	}
++
++	/**
++	 * Spawn the bots listed in {@link PlayerBotConfig#BOT_LIST} (comma-separated
++	 * {@code name:race:classId:level[:worldId]}). One bad entry is logged and
++	 * skipped; the rest still spawn. No-op when the list is empty.
++	 */
++	public static void spawnPredefined() {
++		String list = PlayerBotConfig.BOT_LIST;
++		if (list == null || list.trim().isEmpty())
++			return;
++		for (String entry : list.split(",")) {
++			String e = entry.trim();
++			if (e.isEmpty())
++				continue;
++			String[] f = e.split(":");
++			if (f.length < 4) {
++				log.warn("BotSpawner: bad bot entry \"{}\" (want name:race:classId:level[:worldId])", e);
++				continue;
++			}
++			try {
++				String name = f[0].trim();
++				int race = Integer.parseInt(f[1].trim());
++				int classId = Integer.parseInt(f[2].trim());
++				int level = Integer.parseInt(f[3].trim());
++				int worldId = f.length > 4 ? Integer.parseInt(f[4].trim()) : 0;
++				if (spawn(name, race, classId, level, worldId) == null)
++					log.warn("BotSpawner: bot {} not spawned (LLM bridge off?)", name);
++			}
++			catch (RuntimeException ex) {
++				log.warn("BotSpawner: bad bot entry \"{}\" ({})", e, ex.toString());
++			}
++		}
 +	}
 +
 +	/** Despawn and forget a bot by name. */

@@ -77,7 +77,8 @@ write_overrides "$AION_HOME/AL-Game/config/mygs.properties" \
     "gameserver.playerbot.llm.url = $LLM_URL" \
     "gameserver.playerbot.llm.token = $LLM_TOKEN" \
     "gameserver.playerbot.llm.timeout_ms = ${AION_LLM_TIMEOUT_MS:-3000}" \
-    "gameserver.playerbot.ai.enable = ${AION_PLAYERBOT_AI_ENABLE:-false}"
+    "gameserver.playerbot.ai.enable = ${AION_PLAYERBOT_AI_ENABLE:-false}" \
+    "gameserver.playerbot.bots = ${AION_PLAYERBOT_BOTS:-Alice:0:0:10,Brutus:1:1:10}"
 
 # The game server advertises IPConfig.getDefaultAddress() (and per-range
 # address) to clients/loginserver/chat server as the reachable address: rewrite

@@ -58,8 +58,13 @@ cd gateway && go build ./...
 1. 跑网关，监听 `:8790/aion/events`（`config.example.yaml` 的 `aion` 段）。
 2. 在基座 `config/main/playerbot.properties` 打开 `gameserver.playerbot.llm.enable=true`，
    指向网关地址。
-3. 起 GS。玩家在普通/喊话频道发言即进网关；网关应答由 bot 说回。用
-   `BotSpawner.spawn(name, race, classId, level, worldId)` 预先放几个 bot 进世界。
+3. 起 GS。玩家在普通/喊话频道发言即进网关；网关应答由 bot 说回。
+4. **预置 bot 名单**：`gameserver.playerbot.bots`（逗号分隔
+   `name:race:classId:level[:worldId]`，race 0=Elyos/1=Asmodian，classId 见
+   `PlayerClass` 0..17，worldId 省略=阵营出生图），GS 启动末尾（`startServers()` 里
+   `BotEventBridge.start()` 之后）调 `BotSpawner.spawnPredefined()` 逐个生成。默认
+   `Alice:0:0:10,Brutus:1:1:10`。容器里对应环境变量 `AION_PLAYERBOT_BOTS`（置空=不生成）。
+   单条格式错误只记一条 warn 并跳过，其余照常生成。
 
 ## 5. 验证状态（2026-12-30）
 
@@ -98,7 +103,8 @@ cd gateway && go build ./...
      AL-Game（7777）；任一进程退出即停容器，三份 `log/console.log` tail 到 stdout。
 - **与 4.8 的差异**：4.8 的 `gameserver.network.client.connect_address` 在 7.3 基座不存在（7.3 用
   `gameserver.network.client.host` 绑定）；7.3 没有 playerbot addon 页面（7790）和 `/bot`
-  指令池，bot 是插件 `BotSpawner.spawn(...)` 建的无 socket 玩家；7.3 无 chat-server SQL
+  指令池，bot 是插件 `BotSpawner.spawn(...)` 建的无 socket 玩家，靠 `gameserver.playerbot.bots`
+  预置名单在启动时生成（容器环境变量 `AION_PLAYERBOT_BOTS`，默认两个）；7.3 无 chat-server SQL
   （CS 不连库，故不建 `aion_cs`）。
 - **验证状态（2026-12-31）**：CI run `52884629222` 五 job 全绿（含 `image73`），已推送
   `ghcr.io/bbdxf/aion-llm-bot:edge-aion73` 与 `:aion73-1582d4f`（manifest list digest

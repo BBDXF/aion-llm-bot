@@ -58,6 +58,7 @@ services:
       # Optional 7.3 plugin switches:
       # AION_PLAYERBOT_LLM_ENABLE: "false"  # turn the chat bridge off
       # AION_PLAYERBOT_AI_ENABLE: "true"    # headless bot combat tick
+      # AION_PLAYERBOT_BOTS: "Alice:0:0:10,Brutus:1:1:10"  # name:race:classId:level[:worldId]
       # AION_LLM_TIMEOUT_MS: "3000"
       # AION_GAME_JAVA_OPTS: "-Xms1g -Xmx4g"
     volumes:
