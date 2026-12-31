@@ -100,5 +100,7 @@ cd gateway && go build ./...
   `gameserver.network.client.host` 绑定）；7.3 没有 playerbot addon 页面（7790）和 `/bot`
   指令池，bot 是插件 `BotSpawner.spawn(...)` 建的无 socket 玩家；7.3 无 chat-server SQL
   （CS 不连库，故不建 `aion_cs`）。
-- **验证状态（2026-12-31）**：CI 构建 `image73` 成功并推送 `:edge-aion73`；**未在真实 7.3 客户端
-  上跑过端到端**（本机无 7.3 客户端），镜像启动、DB 导入、网关应答只有静态检查与 CI 构建证据。
+- **验证状态（2026-12-31）**：CI run `52884629222` 五 job 全绿（含 `image73`），已推送
+  `ghcr.io/bbdxf/aion-llm-bot:edge-aion73` 与 `:aion73-1582d4f`（manifest list digest
+  `sha256:a352c54b…`；镜像约 68MB 层含 `AL-Game`）。**未在真实 7.3 客户端上跑过端到端**
+  （本机无 7.3 客户端），镜像启动、DB 导入、网关应答只有静态检查与 CI 构建证据。
