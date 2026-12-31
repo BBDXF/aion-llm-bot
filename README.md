@@ -1,34 +1,20 @@
-# Aion LLM Bot 调研与设计
+# Aion LLM Bot
 
-对标仓库：[BBDXF/wow-llm-ac-bot](https://github.com/BBDXF/wow-llm-ac-bot)（AzerothCore + mod-playerbots + Go LLM 网关 + MCP + LLM Agent）。
+把 [BBDXF/wow-llm-ac-bot](https://github.com/BBDXF/wow-llm-ac-bot) 的 **Go LLM 网关** 接到 Aion 服务端上，分两条线维护：
 
-本仓库含调查/设计文档，以及"最小改动复用"实现：`server/`（对上游服务端的补丁）、`gateway/`（Go 网关）、`docker/`（单容器镜像）、`.github/`（CI）。上游服务端仓库本身不被 fork 或改写，CI 检出后 `git apply` 补丁。
+| | **4.8 主线**（本分支） | **7.3 并行线**（分支 `feat/aion73-source-local-path`） |
+|---|---|---|
+| 服务端基座 | `FayneDre/aion-server-playerbots@main`（Aion 4.8，自带 playerbot） | 99MaxAE 7.3 基座（gitee `joseph021/AION-99MaxAE-7.x@abbadfe`，无 playerbot，靠补丁自建） |
+| 服务端代码 | CI 检出上游后 `git apply server/patch/aion-llm-bridge.patch` | CI 检出基座后 `git apply server/patch/aion-73-llm-bot.patch`（headless bot + 聊天桥 + 战斗 AI） |
+| 运行环境 | JDK 25（Temurin）+ Maven | JDK 8（Temurin）+ Ant |
+| 客户端 | Aion 4.8 NA + Beyond Aion `version.dll` | Aion 7.3 国服客户端（99Max 登录补丁） |
+| 镜像 | `ghcr.io/bbdxf/aion-llm-bot:edge`（**已可用**） | 暂无（只产 artifact `aion73-dist`） |
+| bot 能力 | 上游 bot 词库 + LLM 改写；`//bot` 指令池 | 自建 bot：只接 LLM 聊天与基础战斗 AI |
+| 事件 | 玩家聊天（say/shout/whisper）+ bot 词库句改写 | 玩家聊天（say/shout/whisper）→ 网关 → bot 回复 |
 
-## 一句话结论
+两条线共用同一个 Go 网关 `gateway/`（事件契约 `POST /aion/events`：`bot.event.player_chat`），不 fork 上游。
 
-Aion 4.8 的 PlayerBot 生态已经**成熟到可以复刻 Wow 效果**：存在三条互不相同的服务端内嵌假玩家分支（Java 两条 + C# 一条），
-其中 `Aetherfall` 与 `FayneDre/aion-server-playerbots` 都带控制面、事件钩子和单机一键安装，是 WoW 方案的直接基座。
-
-但需要诚实标出的缺口有三项，三者都需要自己补，现成的都没有：
-
-1. **没有现成 LLM 集成**（RaGEZONE 的 "Beyond Aion 4.8 with 100+ Playerbots" repack 只是把 Qwen3 写进了标题，未真正接入）。
-2. **没有 mod-ale 式的 Lua 热改层**。Aion（Java/C#）的脚本加载器只加载 `ChatCommand`/handler 类，不支持热重载业务逻辑；改聊天/决策逻辑必须改 Java 源码并重新编译。
-3. **覆盖范围未达到 WoW Playerbots 对等**：Aetherfall 官方自称 "not yet a complete replacement for AzerothCore Playerbots"；BeyondAionSharp 的 companion 只覆盖 27 个档案 / 部分地图。
-
-## 文档索引
-
-| 文档 | 内容 |
-|---|---|
-| [docs/aion-ecosystem.md](docs/aion-ecosystem.md) | Aion PlayerBot 三条分支 + 非 bot 基座的横向调查，含证据路径与可信度 |
-| [docs/gap-analysis.md](docs/gap-analysis.md) | 现状 vs 需求差距矩阵（5 个 WoW 前提逐项）+ 基座选型建议 |
-| [docs/llm-integration-design.md](docs/llm-integration-design.md) | 可行改进方案：事件面 / 控制面 / LLM 对话 / MCP / 分阶段计划 |
-| [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md) | 已落地实现：Java 补丁 / 网关 Aion 接入 / 容器 / CI、验证证据与已知限制 |
-| [wow/wow-llm-ac-bot-thinking.md](wow/wow-llm-ac-bot-thinking.md) | WoW 项目原始目标原文（`thinking.md`） |
-| [wow/wow-llm-ac-bot-research-summary.md](wow/wow-llm-ac-bot-research-summary.md) | WoW 方案完整设计（阶段 0–5、MCP、桥接模块） |
-
-## 快速开始（实现）
-
-镜像由 CI 构建并推送到 `ghcr.io/bbdxf/aion-llm-bot:edge`（上游 `FayneDre/aion-server-playerbots@main` + `server/patch/aion-llm-bridge.patch` + `gateway/`）。
+## 快速开始（4.8 主线）
 
 ```bash
 export AION_LLM_API_KEY=sk-...
@@ -37,14 +23,26 @@ export REALM_ADDRESS=192.168.1.10       # Aion 客户端要连的宿主机 IP
 docker compose -f docker/docker-compose.yml up -d
 ```
 
-- 容器：MySQL 8 + 一个 `aion` 容器，内含 chat(10241) → login(2106) → LLM 网关(:8790，仪表盘 8789) → game(7777)；bot 网页 7790。
-- 版本：服务端是 `FayneDre/aion-server-playerbots@main`（Aion 4.8，JDK 25，写文档时 `2b509de`）；**客户端用 Aion 4.8 NA + Beyond Aion 的 `version.dll`**（放 `bin32`/`bin64`），详见实现文档“版本搭配”。
-- 游戏服打开 `gameserver.playerbot.llm.enable`，事件 POST 到 `http://gateway:8790/aion/events`；网关不可用时 bot 退回词库原句。
-- 常用开关：`AION_LLM_MODEL`、`AION_LLM_BASE_URL`、`AION_LLM_REQUIRE_CJK=false`（允许英文玩家发言）、`AION_LLM_ALLOW_BEHAVIOR=true`（允许模型改 `roam`/`stay`，写 `bot-commands.txt`）、`AION_PLAYERBOT_POPULATE`。
-- 细节、配置键、被裁剪的 WoW 专属能力见 [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md)。
+- 容器：MySQL 8 + 一个 `aion` 容器，chat(10241) → login(2106) → LLM 网关(:8790，仪表盘 8789) → game(7777)；bot 网页 7790。
+- 客户端：**Aion 4.8 NA** 客户端 + Beyond Aion 的 `version.dll`（放 `bin32`/`bin64`）。
+- 开关：`AION_LLM_MODEL`、`AION_LLM_BASE_URL`、`AION_LLM_REQUIRE_CJK=false`（允许英文）、`AION_LLM_ALLOW_BEHAVIOR=true`（`roam`/`stay` 写 `bot-commands.txt`）、`AION_PLAYERBOT_POPULATE`。
+- 细节见 [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md)。
+
+## 7.3 线（独立分支）
+
+文档与补丁都在 `feat/aion73-source-local-path`：`docs/aion73-bot-plugin.md`、`docs/aion73-bot-battle-ai-spec.md`、`docs/aion73-source-investigation.md`。不并入本分支。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/aion-ecosystem.md](docs/aion-ecosystem.md) | Aion PlayerBot 三条分支横向调查 |
+| [docs/gap-analysis.md](docs/gap-analysis.md) | 现状 vs 需求差距矩阵 + 基座选型 |
+| [docs/llm-integration-design.md](docs/llm-integration-design.md) | 设计方案：事件面 / 控制面 / LLM 对话 / MCP / 分阶段计划 |
+| [docs/llm-integration-implementation.md](docs/llm-integration-implementation.md) | 4.8 已落地实现：补丁 / 网关 / 容器 / CI / 版本搭配 / 限制 |
+| [wow/](wow/) | WoW 原项目目标与设计（`thinking.md`、完整方案） |
 
 ## 证据口径
 
-- 所有 GitHub 星数/更新时间取自 2026-12-27~28 的 GitHub API。
-- `Aetherfall` 取 `4.8` 分支；`FayneDre` 取 `main`；`BeyondAionSharp` 取 `main`。
-- 文档描述不依赖 "传闻"，每条结论都尽量附上仓库路径，便于复核。
+- GitHub 星数/更新时间取自 2026-12-27~28 的 GitHub API；`Aetherfall` 取 `4.8`，`FayneDre` 取 `main`，`BeyondAionSharp` 取 `main`。
+- 结论尽量附仓库路径便于复核；无法本地验证的（如镜像运行、真实客户端连服）会明确标出。
